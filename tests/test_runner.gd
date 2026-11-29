@@ -15,6 +15,7 @@ const TESTS: Array[StringName] = [
 	&"test_limbs_follow_the_skeleton",
 	&"test_person_climbs_the_stairs",
 	&"test_person_walks_round_a_pillar",
+	&"test_a_car_knocks_a_person_down",
 ]
 
 var passed := 0
@@ -235,4 +236,42 @@ func test_person_walks_round_a_pillar() -> bool:
 		end.distance_to(Vector3(0, 0, -3)) < 0.5,
 		"got past the pillar (%.2f m off)" % end.distance_to(Vector3(0, 0, -3))
 	)
+	return true
+
+
+func test_a_car_knocks_a_person_down() -> bool:
+	var ground := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = WorldBoundaryShape3D.new()
+	ground.add_child(shape)
+	root.add_child(ground)
+	var car := CAR_SCENE.instantiate() as Car
+	root.add_child(car)
+	var victim := HUMAN_SCENE.instantiate() as Human
+	victim.avatar = TEST_AVATAR
+	victim.position = Vector3(0, 0, 10)
+	root.add_child(victim)
+	var driver := HUMAN_SCENE.instantiate() as Human  # never added: just makes the car drivable
+	car.occupant = driver
+	for i in 30:
+		await physics_frame
+	car.drive(1.0, 0.0)
+	for i in 300:
+		await physics_frame
+		if victim.is_down():
+			break
+	check(victim.is_down(), "hit at speed, the person falls as a ragdoll")
+	car.drive(0.0, 0.0, 1.0)
+	var start := victim.global_position
+	for i in 900:
+		await physics_frame
+		if not victim.is_down():
+			break
+	check(not victim.is_down(), "they get back up")
+	check(victim.global_position.distance_to(start) > 1.0, "and were thrown along by the car")
+	car.occupant = null
+	driver.free()
+	car.queue_free()
+	victim.queue_free()
+	ground.queue_free()
 	return true

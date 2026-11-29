@@ -12,6 +12,8 @@ collision_mask = 103
 mass = 1300.0
 center_of_mass_mode = 1
 center_of_mass = Vector3(0, 0.45, 0.1)
+contact_monitor = true
+max_contacts_reported = 8
 script = ExtResource("1_car")
 
 [node name="Collision" type="CollisionShape3D" parent="."]

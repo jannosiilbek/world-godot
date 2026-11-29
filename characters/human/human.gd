@@ -32,12 +32,17 @@ var _target_run := false
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var _seated := false
 var _sit_tween: Tween
-var _ik: TwoBoneIK3D
+var _ik: TwoBoneIK3D  ## seated legs (feet on the pedals)
+var _arm_ik: TwoBoneIK3D  ## seated arms (hands on the wheel), see hold_wheel
+var _hold_tween: Tween
 var _foot_ik: TwoBoneIK3D
 var _detour := Vector3.ZERO  ## sideways way round an obstacle, while _detour_time > 0
 var _detour_time := 0.0
 var _stuck_time := 0.0
 var _limbs := LimbColliders.new()
+var _ragdoll: Ragdoll
+var _grip: HandGrip
+var _down := false  ## knocked over, lying as a ragdoll
 
 @onready var _model: Node3D = $Model
 @onready var _animation_player: AnimationPlayer = $AnimationPlayer
@@ -58,7 +63,20 @@ func _ready() -> void:
 		_fix_materials(mesh)
 	var skeleton := instance.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
 	_build_foot_placement(skeleton)
-	_ik = _build_ik(skeleton)
+	_ik = _build_ik(
+		skeleton, "SeatIK", ["L Thigh", "L Calf", "L Foot", "R Thigh", "R Calf", "R Foot"]
+	)
+	_arm_ik = _build_ik(
+		skeleton,
+		"ArmIK",
+		["L UpperArm", "L Forearm", "L Hand", "R UpperArm", "R Forearm", "R Hand"],
+	)
+	_grip = HandGrip.new()
+	_grip.name = "HandGrip"
+	skeleton.add_child(_grip)
+	_ragdoll = Ragdoll.new()
+	_ragdoll.name = "Ragdoll"
+	skeleton.add_child(_ragdoll)  # last modifier: when active it overrides the rest
 	_limbs.name = "Limbs"
 	add_child(_limbs)
 	_limbs.build(skeleton)
@@ -94,21 +112,15 @@ func _build_foot_placement(skeleton: Skeleton3D) -> void:
 
 ## Legs and arms reach for targets (pedals, steering wheel) while seated.
 ## Order: left leg, right leg, left arm, right arm.
-func _build_ik(skeleton: Skeleton3D) -> TwoBoneIK3D:
+func _build_ik(skeleton: Skeleton3D, ik_name: String, bones: Array) -> TwoBoneIK3D:
 	var ik := TwoBoneIK3D.new()
-	ik.name = "SeatIK"
+	ik.name = ik_name
 	ik.influence = 0.0
-	ik.setting_count = 4
-	var chains := [
-		["Bip01 L Thigh", "Bip01 L Calf", "Bip01 L Foot"],
-		["Bip01 R Thigh", "Bip01 R Calf", "Bip01 R Foot"],
-		["Bip01 L UpperArm", "Bip01 L Forearm", "Bip01 L Hand"],
-		["Bip01 R UpperArm", "Bip01 R Forearm", "Bip01 R Hand"],
-	]
-	for i in chains.size():
-		ik.set_root_bone_name(i, chains[i][0])
-		ik.set_middle_bone_name(i, chains[i][1])
-		ik.set_end_bone_name(i, chains[i][2])
+	ik.setting_count = 2
+	for i in 2:
+		ik.set_root_bone_name(i, "Bip01 " + bones[i * 3])
+		ik.set_middle_bone_name(i, "Bip01 " + bones[i * 3 + 1])
+		ik.set_end_bone_name(i, "Bip01 " + bones[i * 3 + 2])
 	skeleton.add_child(ik)
 	return ik
 
@@ -153,6 +165,63 @@ func is_seated() -> bool:
 	return _seated
 
 
+func is_down() -> bool:
+	return _down
+
+
+## Hit hard (by a car): the person goes limp and falls as a ragdoll with `hit_velocity`,
+## then gets up again once they've come to rest.
+func knock_down(hit_velocity: Vector3) -> void:
+	if _seated or _down:
+		return
+	_down = true
+	_wish = Vector3.ZERO
+	$Collision.disabled = true
+	_ragdoll.start(velocity + hit_velocity, Vector3(randf_range(-3, 3), randf_range(-2, 2), 0))
+	_get_up_later()
+
+
+## A light bump: they're pushed along and keep their feet.
+func shove(push_velocity: Vector3) -> void:
+	if _seated or _down:
+		return
+	velocity += Vector3(push_velocity.x, 0.0, push_velocity.z)
+
+
+func _get_up_later() -> void:
+	var lying := 0.0
+	var waited := 0.0
+	while lying < 1.0 or waited < 2.5:
+		await get_tree().physics_frame
+		var step := get_physics_process_delta_time()
+		waited += step
+		lying = lying + step if _ragdoll.is_resting() else 0.0
+		if waited > 12.0:
+			break
+	# stand where the hips lie, facing the way the body points (hips towards head)
+	var hips := _ragdoll.hips()
+	var head := _ragdoll.bodies[2].global_position
+	var along := Vector3(head.x - hips.origin.x, 0.0, head.z - hips.origin.z)
+	global_position = Vector3(hips.origin.x, _floor_under(hips.origin), hips.origin.z)
+	if along.length() > 0.1:
+		rotation.y = atan2(-along.x, -along.z)
+	velocity = Vector3.ZERO
+	$Collision.disabled = false
+	_down = false
+	var tween := create_tween()
+	tween.tween_property(_ragdoll, "influence", 0.0, 1.1).set_trans(Tween.TRANS_SINE)
+	await tween.finished
+	_ragdoll.stop()
+
+
+func _floor_under(point: Vector3) -> float:
+	var query := PhysicsRayQueryParameters3D.create(
+		point + Vector3.UP, point + Vector3.DOWN * 2.0, 1 | 64
+	)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	return (hit["position"] as Vector3).y if hit else point.y
+
+
 ## Sit down where they stand, becoming part of `seat` (a Node3D the person is moved within
 ## afterwards with `move_in_seat`). `reach` are IK targets, in order: left foot, right foot,
 ## left hand, right hand, knee pole, left elbow pole, right elbow pole.
@@ -165,11 +234,23 @@ func sit_in(seat: Node3D, reach: Array[Node3D] = []) -> void:
 	var keep := global_transform
 	reparent(seat, false)
 	global_transform = keep
-	if reach.size() == 7:
-		for i in 4:
+	if reach.size() >= 7:
+		_grip.rim = reach[7] if reach.size() > 7 else null
+		for i in 2:
 			_ik.set_target_node(i, reach[i].get_path())
-			_ik.set_pole_node(i, reach[4 if i < 2 else 5 + i - 2].get_path())
-	_blend_sit(1.0 if reach.size() == 7 else 0.0, 1.0)
+			_ik.set_pole_node(i, reach[4].get_path())
+			_arm_ik.set_target_node(i, reach[2 + i].get_path())
+			_arm_ik.set_pole_node(i, reach[5 + i].get_path())
+	_blend_sit(1.0 if reach.size() >= 7 else 0.0, 1.0)
+
+
+## Seated: put the hands on the wheel (true) or let go (false, before getting out).
+func hold_wheel(hold: bool, time := 0.5) -> void:
+	if _hold_tween:
+		_hold_tween.kill()
+	_hold_tween = create_tween().set_parallel().set_trans(Tween.TRANS_SINE)
+	_hold_tween.tween_property(_arm_ik, "influence", 1.0 if hold else 0.0, time)
+	_hold_tween.tween_property(_grip, "influence", 1.0 if hold else 0.0, time)
 
 
 ## Moves a seated person to `place` (in the seat's space) over `time` seconds.
@@ -203,6 +284,8 @@ func _blend_sit(ik_to: float, to: float) -> void:
 		SIT_BLEND_TIME
 	)
 	_sit_tween.tween_property(_ik, "influence", ik_to, SIT_BLEND_TIME)
+	if ik_to == 0.0:
+		hold_wheel(false)
 	_sit_tween.tween_property(_foot_ik, "influence", 1.0 - to, SIT_BLEND_TIME)
 
 
@@ -224,7 +307,7 @@ func is_moving() -> bool:
 
 func _physics_process(delta: float) -> void:
 	_limbs.follow()
-	if _seated:
+	if _seated or _down:
 		return
 	_follow_target()
 	var top := run_speed if _wants_run else walk_speed

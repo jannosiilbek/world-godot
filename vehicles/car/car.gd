@@ -45,17 +45,18 @@ const DOOR_SETTLE := 0.04  ## rad from the goal counts as there
 ## the whole path against the car's meshes.
 const WAIT := Vector3(1.8, 0.0, -1.4)
 const ENTRY := Vector3(1.65, 0.0, 0.0)
+const SEAT_RECLINE := 16.0  ## degrees the driver leans back into the seat
 const HIPS_ABOVE_ROOT := Vector3(0.0, 0.59, -0.06)  ## in the sitting clip, facing +z
 const FEET_OUTSIDE := [Vector3(1.86, 0.06, 0.05), Vector3(1.8, 0.06, 0.28)]
 const FEET_ON_SILL := [Vector3(1.4, 0.42, 0.25), Vector3(1.35, 0.42, 0.45)]
 const FEET_IN := [Vector3(0.35, 0.3, 0.98), Vector3(0.1, 0.3, 0.98)]
-const PEDALS := [Vector3(0.13, 0.18, 1.5), Vector3(-0.11, 0.18, 1.5)]
+const PEDALS := [Vector3(0.13, 0.24, 1.5), Vector3(-0.11, 0.24, 1.5)]
 const ENTRY_POSES := [
 	[Vector3(1.42, 0.45, 0.1), 70.0, 0.0, FEET_OUTSIDE, 0.9],  # sit down by the opening
 	[Vector3(1.45, 0.4, 0.25), 50.0, 45.0, FEET_OUTSIDE, 0.6],  # duck the head in first
 	[Vector3(1.22, 0.35, 0.32), 25.0, 45.0, FEET_ON_SILL, 0.8],  # onto the sill, legs up
 	[Vector3(0.5, 0.3, 0.62), 0.0, 15.0, FEET_IN, 0.8],  # slide in, legs over the sill
-	[Vector3(0.0, 0.27, 0.62), 0.0, 0.0, PEDALS, 0.7],  # into the seat: feet on the pedals
+	[Vector3(0.0, 0.31, 0.62), 0.0, 0.0, PEDALS, 0.7, SEAT_RECLINE],  # into the seat, lean back
 ]
 
 var occupant: Human
@@ -66,12 +67,14 @@ var _brake_input := 0.0
 var _target: Variant = null  ## Vector3 while driving itself somewhere
 var _reverse_until := 0.0
 var _steering_wheel: Node3D
+var _wheel_rest: Basis  ## the steering wheel as modelled, turned from there
 var _door: RigidBody3D
 var _door_hinge: HingeJoint3D
 var _door_closed: Transform3D  ## the door body's closed transform, in the car's space
 var _door_goal := 0.0
 var _busy := false  ## someone is getting in or out
 var _reach: Array[Node3D] = []  ## IK targets for the driver, see Human.sit_in
+var _last_velocity := Vector3.ZERO
 var _calipers: Array[Array] = []  ## [pad, wheel, pad in the wheel's unsteered frame] (front)
 
 @onready var seat: Marker3D = $DriverSeat
@@ -81,6 +84,7 @@ var _calipers: Array[Array] = []  ## [pad, wheel, pad in the wheel's unsteered f
 func _ready() -> void:
 	var model := _model_root.get_child(0) as Node3D
 	_steering_wheel = model.find_child("InteriorSteeringCylinder", true, false) as Node3D
+	_wheel_rest = _steering_wheel.basis
 	for wheel_name: StringName in WHEELS:
 		_build_wheel(model, wheel_name, WHEELS[wheel_name])
 	_make_glass_see_through(model)
@@ -156,14 +160,24 @@ func _build_reach_targets() -> void:
 		_reach.append(marker)
 	# hands on the rim at a quarter to three, just outside it, turning with the wheel
 	var rim := _model_root.get_child(0).find_child("InteriorSteeringWheel02", true, false)
-	var ring: AABB = (rim as MeshInstance3D).global_transform * (rim as MeshInstance3D).get_aabb()
-	var across := global_basis.x * (ring.size.x * 0.5 + 0.03)
+	var to_car := global_transform.affine_inverse()  # measure in the car's space, not the world's
+	var ring_box: AABB = (
+		to_car * (rim as MeshInstance3D).global_transform * (rim as MeshInstance3D).get_aabb()
+	)
+	var rim_middle := to_global(ring_box.get_center())
+	var across := global_basis.x * (ring_box.size.x * 0.5 - 0.01)  # the rim runs through the fist
 	for i in 2:
 		var hand := _reach[2 + i]
 		# the hand bone is the wrist: keep it a palm's length behind the rim, on the driver's side
 		var behind := _steering_wheel.global_basis.y.normalized() * 0.08
-		hand.global_position = ring.get_center() + (across if i == 0 else -across) + behind
+		hand.global_position = rim_middle + (across if i == 0 else -across) + behind
 		hand.reparent(_steering_wheel, true)
+	var rim_center := Marker3D.new()
+	rim_center.name = "RimCenter"
+	add_child(rim_center)
+	rim_center.global_position = rim_middle
+	rim_center.reparent(_steering_wheel, true)
+	_reach.append(rim_center)
 
 
 ## Manual driving: throttle -1..1 (negative = reverse), steer -1..1 (positive = left), brake 0..1.
@@ -290,6 +304,7 @@ func board(human: Human) -> void:
 	human.sit_in(seat, _reach)
 	for pose: Array in ENTRY_POSES:
 		await _move_driver(human, pose)
+	human.hold_wheel(true)
 	await _close_door()
 	_busy = false
 	occupant_changed.emit(human)
@@ -313,6 +328,8 @@ func _get_out(human: Human) -> void:
 		await get_tree().create_timer(0.5).timeout
 	while _someone_near(to_global(ENTRY), human):  # and room to stand up there
 		await get_tree().create_timer(0.3).timeout
+	human.hold_wheel(false)
+	await get_tree().create_timer(0.5).timeout
 	for i in range(ENTRY_POSES.size() - 2, -1, -1):  # from the seat back out to the sill
 		await _move_driver(human, ENTRY_POSES[i])
 	# shuffle out to ENTRY still facing out, then stand up facing that way
@@ -340,14 +357,15 @@ func _someone_near(point: Vector3, besides: Human) -> bool:
 func _move_driver(human: Human, pose: Array) -> void:
 	var time: float = pose[4]
 	_tween_feet(pose[3], time)
-	var place := _in_seat(pose[0], deg_to_rad(pose[1]), deg_to_rad(pose[2]))
+	var recline: float = pose[5] if pose.size() > 5 else 0.0
+	var place := _in_seat(pose[0], deg_to_rad(pose[1]), deg_to_rad(pose[2]), deg_to_rad(recline))
 	await human.move_in_seat(place, time).finished
 
 
 ## A place for the person in the seat's space, from where the hips go (car space), the yaw
-## and the lean towards the middle of the car.
-func _in_seat(hips: Vector3, yaw: float, lean: float) -> Transform3D:
-	var turn := Basis(Vector3.BACK, lean) * Basis(Vector3.UP, yaw)
+## the lean towards the middle of the car and how far they lean back.
+func _in_seat(hips: Vector3, yaw: float, lean: float, recline := 0.0) -> Transform3D:
+	var turn := Basis(Vector3.BACK, lean) * Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -recline)
 	var car_space := Transform3D(turn * seat.transform.basis, hips - turn * HIPS_ABOVE_ROOT)
 	return seat.transform.affine_inverse() * car_space
 
@@ -378,7 +396,14 @@ func _path_to(from: Vector3, goal: Vector3) -> Array[Vector3]:
 	return points
 
 
+## Turns the steering wheel about its column, from its modelled pose: up to ±53°, so the
+## hands stay on the rim.
+func _turn_steering_wheel() -> void:
+	_steering_wheel.basis = _wheel_rest * Basis(Vector3.UP, -steering * 2.2)
+
+
 func _process(_delta: float) -> void:
+	_turn_steering_wheel()
 	for caliper in _calipers:
 		var wheel := caliper[1] as VehicleWheel3D
 		var knuckle := Transform3D(Basis(Vector3.UP, steering), to_local(wheel.global_position))
@@ -387,6 +412,7 @@ func _process(_delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	_drive_door()
+	_hit_people()
 	if not occupant or _busy:
 		engine_force = 0.0
 		brake = MAX_BRAKE * 0.5
@@ -402,8 +428,24 @@ func _physics_process(delta: float) -> void:
 	engine_force = 0.0 if against else _throttle * MAX_ENGINE_FORCE
 	brake = MAX_BRAKE * maxf(_brake_input, 1.0 if against else 0.0)
 	steering = move_toward(steering, _steer_input * MAX_STEER, STEER_SPEED * delta)
-	if _steering_wheel:
-		_steering_wheel.rotation.y = -steering * 2.2  # up to ±53°: hands stay on the rim
+	_turn_steering_wheel()
+
+
+## Someone the car runs into is knocked down (or, slowly, pushed aside). A person's walking
+## capsule is kinematic and stops the car dead for that step, so the car gets back what a
+## 75 kg body would really have taken from it.
+func _hit_people() -> void:
+	for body in get_colliding_bodies():
+		var human := body as Human
+		if human == null or human.is_seated() or human.is_down():
+			continue
+		var speed := (_last_velocity - human.velocity).length()
+		if speed > 1.5:
+			human.knock_down(_last_velocity * 0.9 + Vector3.UP * speed * 0.15)
+			linear_velocity = _last_velocity * (mass / (mass + 75.0))
+		else:
+			human.shove(_last_velocity)
+	_last_velocity = linear_velocity
 
 
 ## Pure-pursuit style: steer towards the target, ease off for sharp turns and near the end,
