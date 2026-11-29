@@ -31,6 +31,7 @@ var bodies: Array[AnimatableBody3D] = []
 var _skeleton: Skeleton3D
 var _bones: Array[Vector2i] = []  ## (from, to) bone indices per body; to = -1 for a ball
 var _offsets: Array[float] = []
+var _final := {}  ## bone -> world position in the final pose (after IK), see _cache_pose
 
 
 ## Builds the bodies for `skeleton`; they live in the world, not under the skeleton.
@@ -63,6 +64,9 @@ func build(skeleton: Skeleton3D) -> void:
 		bodies.append(body)
 		_bones.append(Vector2i(from, to))
 		_offsets.append(part[3])
+	# Bone poses read outside the skeleton update are the animation's, before IK and other
+	# modifiers; the final pose (what you see) is only readable when this signal fires.
+	skeleton.skeleton_updated.connect(_cache_pose)
 	follow()
 
 
@@ -95,8 +99,17 @@ func ignore(body: PhysicsBody3D, yes := true) -> void:
 			limb.remove_collision_exception_with(body)
 
 
+func _cache_pose() -> void:
+	for pair in _bones:
+		for bone in [pair.x, pair.y, _skeleton.get_bone_parent(pair.x)]:
+			if bone >= 0:
+				_final[bone] = _skeleton.get_bone_global_pose(bone).origin
+
+
+## World position of a bone in the final pose, carried along with the skeleton since then.
 func _bone_position(bone: int) -> Vector3:
-	return _skeleton.global_transform * _skeleton.get_bone_global_pose(bone).origin
+	var local: Vector3 = _final.get(bone, _skeleton.get_bone_global_pose(bone).origin)
+	return _skeleton.global_transform * local
 
 
 func _length(from: int, to: int) -> float:

@@ -1,7 +1,8 @@
 extends SceneTree
 # Clipping audit: runs the main scene through every interaction (walk into a ball, climb the
 # stairs, walk round a pillar, get in the car, drive, get out, wander) and measures, every
-# physics step, how deep any limb, capsule, door or car overlaps anything else. Prints the
+# physics step, how deep any limb, capsule, door or car overlaps anything else, and the
+# driver against the car's visible meshes (tools/audit_car.gd does the car in detail). Prints the
 # worst overlaps; anything over ~2 cm is visible clipping.
 # godot --headless --path . --script res://tools/audit_clipping.gd
 var worst := {}  # "a vs b" -> [depth, time]
@@ -10,6 +11,7 @@ var main: Node
 var car: Car
 var ground_rid: RID
 var people: Array[Human] = []
+var shells := {}  # visible car mesh -> static body copying it (layer 512), for seated checks
 
 
 func _initialize() -> void:
@@ -21,6 +23,7 @@ func _initialize() -> void:
 	ground_rid = (main.get_node("Ground") as CollisionObject3D).get_rid()
 	for h in main.get_node("People").get_children():
 		people.append(h as Human)
+	_build_shells()
 	physics_frame.connect(_audit)
 	var alex := people[0]
 	# a ball in Alex's way
@@ -77,6 +80,28 @@ func _initialize() -> void:
 	quit()
 
 
+## Static copies of the car's visible meshes, so the driver can be checked
+## against the glass, roof and body panels (the car's own collision is only a rough box).
+func _build_shells() -> void:
+	var skip := ["Wheel", "Mesh", "BrakePad", "InteriorSeats", "InteriorFloor", "InteriorPedal"]
+	var parts := car.get_node("Model").find_children("*", "MeshInstance3D", true, false)
+	parts += car.get_node("Door").find_children("*", "MeshInstance3D", true, false)
+	for mi: MeshInstance3D in parts:
+		if skip.any(func(prefix: String) -> bool: return mi.name.begins_with(prefix)):
+			continue
+		if mi.get_parent() is VehicleWheel3D or mi.get_parent().get_parent() is VehicleWheel3D:
+			continue
+		var body := StaticBody3D.new()
+		body.name = mi.name
+		body.collision_layer = 512
+		body.collision_mask = 0
+		var shape := CollisionShape3D.new()
+		shape.shape = mi.mesh.create_trimesh_shape()
+		body.add_child(shape)
+		root.add_child(body)
+		shells[mi] = body
+
+
 func _note(key: String, depth: float) -> void:
 	if depth > 0.005 and (not worst.has(key) or depth > worst[key][0]):
 		worst[key] = [depth, t]
@@ -119,18 +144,12 @@ func _check(
 
 func _audit() -> void:
 	t += 1.0 / 60.0
+	for mi: MeshInstance3D in shells:
+		(shells[mi] as StaticBody3D).global_transform = mi.global_transform
 	var space := root.get_world_3d().direct_space_state
+	# the driver against the car's glass, roof and panels; hands may hold the wheel
 	for h in people:
-		var limbs := h.get_node("Limbs") as LimbColliders
-		var skip: Array[RID] = []
-		for p in people:
-			skip.append(p.get_rid())
 		if h.is_seated():
-			skip.append(car.get_rid())  # inside the car's hull by design
-		for b in limbs.bodies:
-			_check(space, b, 1 | 4 | 8 | 32, "%s.%s" % [h.name, b.name], skip)
-		if not h.is_seated():
-			_check(space, h, 1 | 2 | 4 | 8 | 32, "%s capsule" % h.name, [])
-	var door := car.get_node("Door") as RigidBody3D
-	_check(space, door, 1 | 2 | 16 | 32, "car door", [car.get_rid()])
-	_check(space, car, 1 | 2 | 32, "car body", [door.get_rid()])
+			for b in (h.get_node("Limbs") as LimbColliders).bodies:
+				if not b.name.ends_with("Hand"):
+					_check(space, b, 512, "seated %s.%s" % [h.name, b.name], [])

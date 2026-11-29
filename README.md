@@ -37,7 +37,7 @@ Each visible moving part is a physics body:
 - **Grass:** it bends away from people, balls and the car (`world/grass/grass.gdshader`, fed by `world/main.gd`).
 - **Obstacles:** someone walking head-on into a pillar or wall steps round it, towards the side their goal is on.
 
-To measure it, `godot --headless --path . --script res://tools/audit_clipping.gd` runs every interaction and prints the deepest overlap between any two bodies. Anything over about 2 cm would be visible.
+To measure it, `godot --headless --path . --script res://tools/audit_clipping.gd` runs every interaction and prints the deepest overlap between any two bodies. `tools/audit_car.gd` checks the car in detail. It measures the driver against the glass, roof, door trim and steering wheel while getting in, driving and getting out, and the tyres against the wheel arches and the ground. Anything over about 2 cm would be visible.
 
 ## Run from source
 

@@ -27,8 +27,9 @@ const MAX_STEER := 0.42  ## rad at the front wheels (more and the tyre leaves th
 const STEER_SPEED := 1.6  ## rad/s, how fast the wheels turn
 const CRUISE_SPEED := 7.0  ## m/s when driving itself
 const ARRIVE_RADIUS := 1.2
+const WHEEL_GROUND_MARGIN := 0.043  ## m, measured: wheels sat this deep without it
 
-const DOOR_OPEN_ANGLE := -deg_to_rad(68.0)  ## about the hinge; negative swings outwards
+const DOOR_OPEN_ANGLE := -deg_to_rad(80.0)  ## about the hinge; negative swings outwards
 const DOOR_MASS := 25.0
 const DOOR_STIFFNESS := 500.0  ## N·m per rad of the door motor
 const DOOR_DAMPING := 220.0  ## N·m per rad/s
@@ -36,17 +37,26 @@ const DOOR_MAX_TORQUE := 180.0  ## a person in the way is stronger than this
 const DOOR_SETTLE := 0.04  ## rad from the goal counts as there
 
 ## Getting in, in the car's space (x left, y up, z forward). The person stands at WAIT while
-## the door swings (outside its arc), steps to ENTRY, sits on the sill, swings the legs in and
-## slides into the seat. Feet go to the pedals and hands to the wheel by IK.
+## the door swings (outside its arc), steps to ENTRY and gets in through ENTRY_POSES; getting
+## out runs them backwards. Each pose is where the hips go, yaw (turned outwards) and lean
+## (towards the middle of the car) in degrees, where the feet go, and seconds to get there.
+## The roof's edge over the opening is about 1.05 to 1.2 m high at x 0.75 to 0.95, the sill
+## 0.25 m, so the head ducks in first and the hips follow. tools/audit_clipping.gd measures
+## the whole path against the car's meshes.
 const WAIT := Vector3(1.8, 0.0, -1.4)
-const ENTRY := Vector3(1.65, 0.0, 0.4)
-const SILL := Vector3(1.2, 0.08, 0.4)  ## root while sitting on the sill, facing outwards
-const SILL_YAW := deg_to_rad(75.0)
-const SWING := Vector3(0.6, -0.05, 0.66)  ## half way in, leaning in under the roof
-const SWING_ROLL := deg_to_rad(18.0)
-const FEET_OUTSIDE := [Vector3(1.62, 0.06, 0.66), Vector3(1.75, 0.06, 0.43)]
-const FEET_OVER_SILL := [Vector3(0.95, 0.6, 1.05), Vector3(0.85, 0.6, 0.9)]
-const PEDALS := [Vector3(0.13, 0.22, 1.5), Vector3(-0.11, 0.22, 1.5)]
+const ENTRY := Vector3(1.65, 0.0, 0.0)
+const HIPS_ABOVE_ROOT := Vector3(0.0, 0.59, -0.06)  ## in the sitting clip, facing +z
+const FEET_OUTSIDE := [Vector3(1.86, 0.06, 0.05), Vector3(1.8, 0.06, 0.28)]
+const FEET_ON_SILL := [Vector3(1.4, 0.42, 0.25), Vector3(1.35, 0.42, 0.45)]
+const FEET_IN := [Vector3(0.35, 0.3, 0.98), Vector3(0.1, 0.3, 0.98)]
+const PEDALS := [Vector3(0.13, 0.18, 1.5), Vector3(-0.11, 0.18, 1.5)]
+const ENTRY_POSES := [
+	[Vector3(1.42, 0.45, 0.1), 70.0, 0.0, FEET_OUTSIDE, 0.9],  # sit down by the opening
+	[Vector3(1.45, 0.4, 0.25), 50.0, 45.0, FEET_OUTSIDE, 0.6],  # duck the head in first
+	[Vector3(1.22, 0.35, 0.32), 25.0, 45.0, FEET_ON_SILL, 0.8],  # onto the sill, legs up
+	[Vector3(0.5, 0.3, 0.62), 0.0, 15.0, FEET_IN, 0.8],  # slide in, legs over the sill
+	[Vector3(0.0, 0.27, 0.62), 0.0, 0.0, PEDALS, 0.7],  # into the seat: feet on the pedals
+]
 
 var occupant: Human
 
@@ -62,6 +72,7 @@ var _door_closed: Transform3D  ## the door body's closed transform, in the car's
 var _door_goal := 0.0
 var _busy := false  ## someone is getting in or out
 var _reach: Array[Node3D] = []  ## IK targets for the driver, see Human.sit_in
+var _calipers: Array[Array] = []  ## [pad, wheel, pad in the wheel's unsteered frame] (front)
 
 @onready var seat: Marker3D = $DriverSeat
 @onready var _model_root: Node3D = $Model
@@ -133,9 +144,9 @@ func _build_reach_targets() -> void:
 		PEDALS[1],
 		Vector3.ZERO,
 		Vector3.ZERO,
-		Vector3(0, 1.0, 1.4),
-		Vector3(0.7, 0.3, 0.8),
-		Vector3(-0.7, 0.3, 0.8)
+		Vector3(0, 0.6, 1.8),
+		Vector3(0.8, 0.1, 0.7),
+		Vector3(-0.8, 0.1, 0.7)
 	]
 	for i in names.size():
 		var marker := Marker3D.new()
@@ -143,13 +154,15 @@ func _build_reach_targets() -> void:
 		add_child(marker)
 		marker.position = places[i]
 		_reach.append(marker)
-	# hands on the rim, a quarter to three, turning with the wheel
-	var rim_side := _steering_wheel.global_basis.x.normalized()
+	# hands on the rim at a quarter to three, just outside it, turning with the wheel
+	var rim := _model_root.get_child(0).find_child("InteriorSteeringWheel02", true, false)
+	var ring: AABB = (rim as MeshInstance3D).global_transform * (rim as MeshInstance3D).get_aabb()
+	var across := global_basis.x * (ring.size.x * 0.5 + 0.03)
 	for i in 2:
 		var hand := _reach[2 + i]
-		hand.global_position = (
-			_steering_wheel.global_position + rim_side * (0.17 if i == 0 else -0.17)
-		)
+		# the hand bone is the wrist: keep it a palm's length behind the rim, on the driver's side
+		var behind := _steering_wheel.global_basis.y.normalized() * 0.08
+		hand.global_position = ring.get_center() + (across if i == 0 else -across) + behind
 		hand.reparent(_steering_wheel, true)
 
 
@@ -275,11 +288,8 @@ func board(human: Human) -> void:
 	occupant = human
 	_set_feet(FEET_OUTSIDE)
 	human.sit_in(seat, _reach)
-	await human.move_in_seat(_in_seat(SILL, SILL_YAW, 0.0), 0.9).finished
-	_tween_feet(FEET_OVER_SILL, 0.5)
-	await human.move_in_seat(_in_seat(SWING, 0.0, SWING_ROLL), 0.7).finished
-	_tween_feet(PEDALS, 0.6)
-	await human.move_in_seat(Transform3D.IDENTITY, 0.7).finished
+	for pose: Array in ENTRY_POSES:
+		await _move_driver(human, pose)
 	await _close_door()
 	_busy = false
 	occupant_changed.emit(human)
@@ -303,13 +313,15 @@ func _get_out(human: Human) -> void:
 		await get_tree().create_timer(0.5).timeout
 	while _someone_near(to_global(ENTRY), human):  # and room to stand up there
 		await get_tree().create_timer(0.3).timeout
-	_tween_feet(FEET_OVER_SILL, 0.6)
-	await human.move_in_seat(_in_seat(SWING, 0.0, SWING_ROLL), 0.7).finished
-	_tween_feet(FEET_OUTSIDE, 0.5)
-	await human.move_in_seat(_in_seat(SILL, SILL_YAW, 0.0), 0.7).finished
-	await human.move_in_seat(_in_seat(ENTRY, 0.0, 0.0), 0.8).finished
+	for i in range(ENTRY_POSES.size() - 2, -1, -1):  # from the seat back out to the sill
+		await _move_driver(human, ENTRY_POSES[i])
+	# shuffle out to ENTRY still facing out, then stand up facing that way
+	var out_yaw := deg_to_rad(ENTRY_POSES[0][1])
+	var turn := Basis(Vector3.UP, out_yaw)
+	await human.move_in_seat(_in_seat(ENTRY + turn * HIPS_ABOVE_ROOT, out_yaw, 0.0), 0.6).finished
 	occupant = null
-	human.stand_up(get_parent(), to_global(ENTRY), global_rotation.y)
+	var facing := global_basis * (turn * Vector3.BACK)
+	human.stand_up(get_parent(), to_global(ENTRY), atan2(-facing.x, -facing.z))
 	occupant_changed.emit(null)
 	human.go_to(to_global(WAIT))
 	await human.arrived
@@ -324,11 +336,19 @@ func _someone_near(point: Vector3, besides: Human) -> bool:
 	return false
 
 
-## A place for the person in the seat's space, from car space position, yaw and lean.
-func _in_seat(at: Vector3, yaw: float, roll: float) -> Transform3D:
-	var car_space := Transform3D(
-		Basis(Vector3.UP, yaw) * Basis(Vector3.BACK, roll) * seat.transform.basis, at
-	)
+## Moves the seated person and their feet to `pose` (see ENTRY_POSES) together.
+func _move_driver(human: Human, pose: Array) -> void:
+	var time: float = pose[4]
+	_tween_feet(pose[3], time)
+	var place := _in_seat(pose[0], deg_to_rad(pose[1]), deg_to_rad(pose[2]))
+	await human.move_in_seat(place, time).finished
+
+
+## A place for the person in the seat's space, from where the hips go (car space), the yaw
+## and the lean towards the middle of the car.
+func _in_seat(hips: Vector3, yaw: float, lean: float) -> Transform3D:
+	var turn := Basis(Vector3.BACK, lean) * Basis(Vector3.UP, yaw)
+	var car_space := Transform3D(turn * seat.transform.basis, hips - turn * HIPS_ABOVE_ROOT)
 	return seat.transform.affine_inverse() * car_space
 
 
@@ -358,6 +378,13 @@ func _path_to(from: Vector3, goal: Vector3) -> Array[Vector3]:
 	return points
 
 
+func _process(_delta: float) -> void:
+	for caliper in _calipers:
+		var wheel := caliper[1] as VehicleWheel3D
+		var knuckle := Transform3D(Basis(Vector3.UP, steering), to_local(wheel.global_position))
+		(caliper[0] as Node3D).global_transform = global_transform * knuckle * caliper[2]
+
+
 func _physics_process(delta: float) -> void:
 	_drive_door()
 	if not occupant or _busy:
@@ -376,7 +403,7 @@ func _physics_process(delta: float) -> void:
 	brake = MAX_BRAKE * maxf(_brake_input, 1.0 if against else 0.0)
 	steering = move_toward(steering, _steer_input * MAX_STEER, STEER_SPEED * delta)
 	if _steering_wheel:
-		_steering_wheel.rotation.y = -steering * 6.0
+		_steering_wheel.rotation.y = -steering * 2.2  # up to ±53°: hands stay on the rim
 
 
 ## Pure-pursuit style: steer towards the target, ease off for sharp turns and near the end,
@@ -425,6 +452,20 @@ func _finish_stop() -> void:
 
 ## Puts a VehicleWheel3D at the centre of a wheel and moves the tyre, rim and brake disc under
 ## it, so they spin and steer with the simulated wheel. Brake pads stay with the body.
+## How far the tyre reaches below the axle (the car's X axis through `center`), measured on
+## the vertices straight under it: the contact patch, not caliper or rim bits sticking out.
+func _tyre_radius(group: Node3D, inv: Transform3D, center: Vector3) -> float:
+	var radius := 0.0
+	for mesh: MeshInstance3D in group.find_children("*", "MeshInstance3D", true, false):
+		var to_car := inv * mesh.global_transform
+		var vertices: PackedVector3Array = mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		for v in vertices:
+			var p := to_car * v - center
+			if absf(p.z) < 0.04:
+				radius = maxf(radius, -p.y)
+	return radius
+
+
 func _build_wheel(model: Node3D, wheel_name: StringName, steer: bool) -> void:
 	var group := model.find_child(wheel_name, true, false) as Node3D
 	if group == null:
@@ -444,19 +485,26 @@ func _build_wheel(model: Node3D, wheel_name: StringName, steer: bool) -> void:
 	var wheel := VehicleWheel3D.new()
 	wheel.name = wheel_name
 	wheel.position = box.get_center()
-	wheel.wheel_radius = box.get_center().y  # the model stands on its tyres at y = 0
+	# The tyre's real radius, plus the margin Jolt keeps between a wheel cast and the ground:
+	# without it the wheels sit that much into the road.
+	wheel.wheel_radius = _tyre_radius(group, inv, box.get_center()) + WHEEL_GROUND_MARGIN
 	wheel.wheel_rest_length = 0.12
-	wheel.suspension_travel = 0.18
-	wheel.suspension_stiffness = 45.0
+	wheel.suspension_travel = 0.1
+	wheel.suspension_stiffness = 80.0
 	wheel.damping_compression = 0.5
 	wheel.damping_relaxation = 0.7
 	wheel.wheel_friction_slip = 2.8
-	wheel.wheel_roll_influence = 0.15
+	wheel.wheel_roll_influence = 0.05
 	wheel.use_as_steering = steer
 	wheel.use_as_traction = not steer
 	add_child(wheel)
 	for pad: Node3D in group.find_children("*BrakePad*", "Node3D", true, false):
 		pad.reparent(model, true)
+		if steer:  # the caliper turns with the wheel (but doesn't spin), or it cuts the rim
+			var unsteered := Transform3D(Basis(), wheel.position)
+			_calipers.append(
+				[pad, wheel, unsteered.affine_inverse() * (inv * pad.global_transform)]
+			)
 	group.reparent(wheel, true)
 	# The model ships with its front wheels turned (yaw, roll); keep only the spin about the axle.
 	var spin := group.basis.get_euler().x
