@@ -2,10 +2,14 @@
 # godot --headless --path . --script res://tests/test_runner.gd
 extends SceneTree
 
+const HUMAN_SCENE := preload("res://characters/human/human.tscn")
+const TEST_AVATAR := preload("res://characters/human/models/male_adult_08.glb")
+
 const TESTS: Array[StringName] = [
 	&"test_walk_clip_is_made_in_place",
 	&"test_human_walks_to_a_point",
 	&"test_jolt_is_the_physics_engine",
+	&"test_person_drives_the_car_to_a_point",
 ]
 
 var passed := 0
@@ -66,8 +70,8 @@ func test_human_walks_to_a_point() -> bool:
 	shape.shape = WorldBoundaryShape3D.new()
 	ground.add_child(shape)
 	root.add_child(ground)
-	var human := (load("res://characters/human/human.tscn") as PackedScene).instantiate() as Human
-	human.avatar = load("res://characters/human/models/male_adult_08.glb")
+	var human := HUMAN_SCENE.instantiate() as Human
+	human.avatar = TEST_AVATAR
 	root.add_child(human)
 	var result: Array[bool] = []
 	human.arrived.connect(func(ok: bool) -> void: result.append(ok))
@@ -78,6 +82,45 @@ func test_human_walks_to_a_point() -> bool:
 			break
 	check(result == [true], "arrived signal fired with success")
 	check(human.global_position.distance_to(Vector3(0, 0, -3)) < 0.5, "ended near the target")
+	human.queue_free()
+	ground.queue_free()
+	return true
+
+
+func test_person_drives_the_car_to_a_point() -> bool:
+	var ground := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = WorldBoundaryShape3D.new()
+	ground.add_child(shape)
+	root.add_child(ground)
+	var car := (load("res://vehicles/car/car.tscn") as PackedScene).instantiate() as Car
+	root.add_child(car)
+	var human := HUMAN_SCENE.instantiate() as Human
+	human.avatar = TEST_AVATAR
+	human.position = Vector3(-4, 0, 1)  # the far side: must walk round the car
+	root.add_child(human)
+	for i in 60:
+		await physics_frame
+	car.board(human)
+	for i in 900:
+		await physics_frame
+		if car.is_occupied():
+			break
+	check(car.is_occupied() and human.is_seated(), "person walked to the door and sat in the car")
+	var result: Array[bool] = []
+	car.arrived.connect(func(ok: bool) -> void: result.append(ok))
+	var goal := Vector3(0, 0, 25)
+	car.drive_to(goal)
+	for i in 1800:
+		await physics_frame
+		if not result.is_empty():
+			break
+	var flat := Vector2(car.global_position.x - goal.x, car.global_position.z - goal.z)
+	check(result == [true], "car reports arriving (got %s)" % [result])
+	check(flat.length() < 3.0, "car stopped near the goal (%.1f m away)" % flat.length())
+	var out := car.leave()
+	check(out == human and not human.is_seated(), "driver got out")
+	car.queue_free()
 	human.queue_free()
 	ground.queue_free()
 	return true

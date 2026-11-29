@@ -1,19 +1,21 @@
 # World (Godot)
 
 A small 3D world with realistic people, built with **Godot 4.7** and **Jolt physics**.
-Four people (Microsoft Rocketbox scans) walk around on their own with motion-captured animation;
-click one to take control.
+Four people (Microsoft Rocketbox scans) walk around on their own with motion-captured animation.
+Click or tap one to take control, send them into the car, and drive it on Jolt vehicle physics.
 
 **Play in the browser:** https://jannosiilbek.github.io/world-godot/
 **Download (macOS, Windows, Linux):** [latest release](https://github.com/jannosiilbek/world-godot/releases/latest)
 
 | Control | Action |
 | --- | --- |
-| Click a person | Take control (others keep wandering) |
-| WASD / arrows | Move, relative to the camera |
+| Click or tap a person | Take control (others keep wandering) |
+| Click or tap the ground | Selected person walks there, or the car drives there |
+| Click or tap the car (person selected) | They walk to the driver's door, open it and get in |
+| WASD / arrows | Move the person, or drive the car |
 | Shift | Run |
-| Space | Jump |
-| E | Wave |
+| Space | Jump, or brake in the car |
+| E | Wave, or get out of the car |
 | Drag / scroll | Look around / zoom |
 | Esc | Release |
 
@@ -43,10 +45,11 @@ guide: each feature's scene, script and assets live together, in `snake_case`.
 | `characters/human/` | `Human` (CharacterBody3D) with its control API, avatars and motion-capture clips |
 | `characters/player/` | `PlayerController`: keyboard input to a `Human` |
 | `characters/ai/` | `WanderBrain`: simple AI that walks people around |
+| `vehicles/car/` | `Car` (VehicleBody3D): wheels, doors, autopilot to a point, boarding; `CarController` for keys |
 | `camera/` | Third-person orbit camera |
 | `items/` | Crates, balls, pillars, stairs, ramp, block, with shared materials and textures |
 | `world/` | Main scene, environment (sky, sun, fog), people list |
-| `ui/` | HUD |
+| `ui/` | HUD and the tap target marker |
 | `tests/` | Headless test runner (`godot --headless --script res://tests/test_runner.gd`) |
 | `tools/` | Project settings, grass generation, and the Rocketbox → glTF export (Blender) |
 | `addons/lightmap_baker/` | Editor plugin that bakes the lightmap from the command line |

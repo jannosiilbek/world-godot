@@ -25,6 +25,7 @@ CLIPS = {  # name in the game -> Rocketbox clip suffix (prefixed m_ / f_)
     "walk": "walk_neutral_01",
     "run": "run_neutral_01",
     "wave": "wave_01",
+    "sit": "sit_chair_idle_neutral_01",
 }
 SETS = {"male": ("anims", "m_"), "female": ("anims_f", "f_")}
 OPTS = dict(use_anim=True, ignore_leaf_bones=True, automatic_bone_orientation=False, global_scale=1.0)

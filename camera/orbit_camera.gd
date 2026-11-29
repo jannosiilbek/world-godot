@@ -12,7 +12,9 @@ extends Node3D
 @export_range(-89.0, 89.0) var max_pitch_deg := 10.0
 
 var _dragging := false
-var _drag_moved := 0.0
+var _press_position := Vector2.ZERO
+var _release_position := Vector2.ZERO
+var _last_motion := Vector2.ZERO
 
 @onready var camera: Camera3D = $SpringArm3D/Camera3D
 @onready var _arm: SpringArm3D = $SpringArm3D
@@ -24,9 +26,11 @@ func _process(delta: float) -> void:
 		global_position = global_position.lerp(goal, clampf(follow_speed * delta, 0.0, 1.0))
 
 
-## True when the last mouse release ended a drag (so it shouldn't count as a click).
+## True when the last press/release moved enough to be a drag (so it isn't a click or tap).
+## Uses positions, not accumulated motion: on touch screens the emulated mouse jumps from
+## the previous touch point to the new one, which would otherwise look like a drag.
 func was_drag() -> bool:
-	return _drag_moved > 6.0
+	return _press_position.distance_to(_release_position) > 12.0
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -35,17 +39,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT:
 			_dragging = mb.pressed
 			if mb.pressed:
-				_drag_moved = 0.0
+				_press_position = mb.position
+				_last_motion = mb.position
+			_release_position = mb.position
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 			_arm.spring_length = maxf(min_distance, _arm.spring_length * 0.9)
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			_arm.spring_length = minf(max_distance, _arm.spring_length * 1.1)
 	elif event is InputEventMouseMotion and _dragging:
 		var mm := event as InputEventMouseMotion
-		_drag_moved += mm.relative.length()
-		rotation.y -= mm.relative.x * 0.005
+		var step := mm.position - _last_motion  # from the press, not the previous touch point
+		_last_motion = mm.position
+		rotation.y -= step.x * 0.005
 		_arm.rotation.x = clampf(
-			_arm.rotation.x - mm.relative.y * 0.005,
-			deg_to_rad(min_pitch_deg),
-			deg_to_rad(max_pitch_deg)
+			_arm.rotation.x - step.y * 0.005, deg_to_rad(min_pitch_deg), deg_to_rad(max_pitch_deg)
 		)

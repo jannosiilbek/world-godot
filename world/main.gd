@@ -1,6 +1,11 @@
 extends Node3D
-## The world: spawns the people, lets you click one to take control, and hands everyone else
-## to a WanderBrain. People are defined in PEOPLE; add one by adding a line.
+## The world: spawns the people, and turns clicks and taps into actions.
+##
+## - Click/tap a person: select them (keyboard WASD moves them on desktop).
+## - Click/tap the ground: the selected person walks there, or the selected car drives there.
+## - With a person selected, click/tap the car: they walk to the door, get in and drive.
+## - With the car selected, click/tap the car again (or press E): the driver gets out.
+## Everyone not selected is handed to a WanderBrain. People are listed in PEOPLE.
 
 const HUMAN := preload("res://characters/human/human.tscn")
 const PEOPLE: Array[Dictionary] = [
@@ -9,12 +14,16 @@ const PEOPLE: Array[Dictionary] = [
 	{"name": "Robin", "avatar": "female_adult_01", "clips": "female", "at": Vector3(-2, 0, 6)},
 	{"name": "Maya", "avatar": "female_adult_08", "clips": "female", "at": Vector3(3, 0, 1)},
 ]
+const HINT_NONE := "Tap a person to take control"
 
-var _selected: Human
+var _selected: Node3D  ## a Human or a Car
+var _driver: Human  ## who is in the car, if anyone
 
 @onready var _camera: OrbitCamera = $OrbitCamera
 @onready var _people: Node3D = $People
+@onready var _car: Car = $Car
 @onready var _who: Label = $Hud/Who
+@onready var _marker: TargetMarker = $TargetMarker
 
 
 func _ready() -> void:
@@ -26,42 +35,107 @@ func _ready() -> void:
 		human.clip_set = person["clips"]
 		human.position = person["at"]
 		_people.add_child(human)
+		human.arrived.connect(_on_arrived.bind(human))
 		_give_brain(human)
+	_car.arrived.connect(_on_arrived.bind(_car))
+	_car.occupant_changed.connect(_on_occupant_changed)
 	_camera.target = _people.get_child(0)
+	_who.text = HINT_NONE
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed(&"release"):
 		_select(null)
+	elif event.is_action_pressed(&"wave") and _selected == _car:
+		_car.leave()
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed and not _camera.was_drag():
-			_select(_human_at(mb.position))
+			_on_pointer(mb.position)
 
 
-## The person under a screen position, using a physics ray against their capsules.
-func _human_at(screen: Vector2) -> Human:
+func _on_pointer(screen: Vector2) -> void:
+	var hit := _pick(screen)
+	if hit.is_empty():
+		return
+	var collider: Object = hit["collider"]
+	if collider is Human:
+		var human := collider as Human
+		if not human.is_seated():
+			_select(human)
+	elif collider is Car:
+		if _selected is Human and not _car.is_occupied():
+			_board(_selected as Human)
+		elif _selected == _car:
+			_car.leave()
+		elif _car.is_occupied():
+			_select(_car)
+	elif _selected is Human:
+		(_selected as Human).go_to(hit["position"])
+		_marker.show_at(hit["position"])
+	elif _selected == _car and _car.is_occupied():
+		_car.drive_to(hit["position"])
+		_marker.show_at(hit["position"])
+
+
+func _pick(screen: Vector2) -> Dictionary:
 	var cam := _camera.camera
 	var from := cam.project_ray_origin(screen)
 	var query := PhysicsRayQueryParameters3D.create(
-		from, from + cam.project_ray_normal(screen) * 200.0
+		from, from + cam.project_ray_normal(screen) * 300.0
 	)
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	return hit.get("collider") as Human if hit else null
+	return get_world_3d().direct_space_state.intersect_ray(query)
 
 
-func _select(human: Human) -> void:
-	if _selected:
-		_clear_controllers(_selected)
-		_give_brain(_selected)
-	_selected = human
+func _board(human: Human) -> void:
+	_clear_controllers(human)
+	_who.text = "%s is getting into the car" % human.display_name
+	_marker.show_at(_car.door_spot.global_position)
+	_car.board(human)
+
+
+func _on_occupant_changed(human: Human) -> void:
+	_marker.clear()
 	if human:
+		_driver = human
+		_select(_car)
+	else:
+		# the driver got out and is standing by the door: they are selected again
+		var was := _driver
+		_driver = null
+		if _selected == _car:
+			_select(was)
+
+
+func _on_arrived(success: bool, who: Node3D) -> void:
+	if who == _selected and success:
+		_marker.clear()
+
+
+func _select(node: Node3D) -> void:
+	if _selected is Human:
+		var previous := _selected as Human
+		_clear_controllers(previous)
+		if not previous.is_seated():
+			_give_brain(previous)
+	elif _selected == _car:
+		_clear_controllers(_car)
+	_selected = node
+	if node is Human:
+		var human := node as Human
 		_clear_controllers(human)
 		var controller := PlayerController.new()
 		controller.camera = _camera.camera
 		human.add_child(controller)
-		_camera.target = human
-	_who.text = "Controlling %s" % human.display_name if human else "Click a person to take control"
+		_who.text = "%s · tap the ground to walk, tap the car to drive" % human.display_name
+	elif node == _car:
+		_car.add_child(CarController.new())
+		var driver := _car.occupant.display_name if _car.occupant else ""
+		_who.text = "%s is driving · tap the ground to drive there, tap the car to get out" % driver
+	else:
+		_who.text = HINT_NONE
+	if node:
+		_camera.target = node
 
 
 func _give_brain(human: Human) -> void:
@@ -70,7 +144,7 @@ func _give_brain(human: Human) -> void:
 	human.add_child(brain)
 
 
-func _clear_controllers(human: Human) -> void:
-	for child in human.get_children():
-		if child is WanderBrain or child is PlayerController:
+func _clear_controllers(node: Node) -> void:
+	for child in node.get_children():
+		if child is WanderBrain or child is PlayerController or child is CarController:
 			child.queue_free()

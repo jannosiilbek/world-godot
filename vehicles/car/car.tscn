@@ -1,0 +1,30 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://vehicles/car/car.gd" id="1_car"]
+[ext_resource type="PackedScene" path="res://vehicles/car/model/car_concept.glb" id="2_model"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_body"]
+size = Vector3(2.1, 0.8, 4.2)
+
+[node name="Car" type="VehicleBody3D" groups=["vehicles"]]
+collision_layer = 4
+collision_mask = 7
+mass = 1300.0
+center_of_mass_mode = 1
+center_of_mass = Vector3(0, 0.45, 0.1)
+script = ExtResource("1_car")
+
+[node name="Collision" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.72, 0.05)
+shape = SubResource("BoxShape3D_body")
+
+[node name="Model" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+
+[node name="CarConcept" parent="Model" instance=ExtResource("2_model")]
+
+[node name="DriverSeat" type="Marker3D" parent="."]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, -0.08, 0.3)
+
+[node name="DoorSpot" type="Marker3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.75, 0, 0.3)

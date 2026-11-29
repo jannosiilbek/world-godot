@@ -1,7 +1,7 @@
 class_name Human
 extends CharacterBody3D
 ## A person in the world. Anything can drive one through the same small API
-## (move, go_to, stop, jump, wave): the player's keyboard, an AI brain or a test.
+## (move, go_to, stop, jump, wave, sit_in, stand_up): the player's keyboard, an AI brain or a test.
 ##
 ## Looks come from a Microsoft Rocketbox avatar (MIT); motion from Rocketbox motion-capture
 ## clips shared by every avatar of the same rig. Clips are played in place and blended by
@@ -9,8 +9,9 @@ extends CharacterBody3D
 
 signal arrived(success: bool)
 
-const CLIP_NAMES: Array[StringName] = [&"idle", &"walk", &"run", &"wave"]
-const LOOPING: Array[StringName] = [&"idle", &"walk", &"run"]
+const CLIP_NAMES: Array[StringName] = [&"idle", &"walk", &"run", &"wave", &"sit"]
+const LOOPING: Array[StringName] = [&"idle", &"walk", &"run", &"sit"]
+const SIT_BLEND_TIME := 0.8
 const ROOT_TRACK := ^"Bip01"
 const ACCELERATION := 5.0  ## m/s², how fast a person speeds up or slows down
 const TURN_SPEED := 7.0  ## rad/s
@@ -29,6 +30,8 @@ var _wants_run := false
 var _target: Variant = null  ## Vector3 while walking somewhere, else null
 var _target_run := false
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
+var _seated := false
+var _sit_tween: Tween
 
 @onready var _model: Node3D = $Model
 @onready var _animation_player: AnimationPlayer = $AnimationPlayer
@@ -85,13 +88,57 @@ func stop() -> void:
 	move(Vector3.ZERO)
 
 
+func is_seated() -> bool:
+	return _seated
+
+
+## Sit on `seat` (a Node3D at seat level, facing the way the person should face): the body
+## becomes part of the seat's object and physics stops moving it.
+func sit_in(seat: Node3D) -> void:
+	_cancel_target()
+	_wish = Vector3.ZERO
+	velocity = Vector3.ZERO
+	_seated = true
+	$Collision.disabled = true
+	var keep := global_transform
+	reparent(seat, false)
+	global_transform = keep
+	_blend_sit(1.0)
+	var tween := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(self, "transform", Transform3D.IDENTITY, SIT_BLEND_TIME)
+
+
+## Leave the seat and stand at `spot` (world position) under `parent_node`.
+func stand_up(parent_node: Node, spot: Vector3, facing: float) -> void:
+	reparent(parent_node, true)
+	global_position = spot
+	rotation = Vector3(0.0, facing, 0.0)
+	velocity = Vector3.ZERO
+	$Collision.disabled = false
+	_seated = false
+	_blend_sit(0.0)
+
+
+func _blend_sit(to: float) -> void:
+	if _sit_tween:
+		_sit_tween.kill()
+	_sit_tween = create_tween()
+	var from: float = _animation_tree.get(&"parameters/seated/blend_amount")
+	_sit_tween.tween_method(
+		func(v: float) -> void: _animation_tree.set(&"parameters/seated/blend_amount", v),
+		from,
+		to,
+		SIT_BLEND_TIME
+	)
+
+
 func jump() -> void:
-	if is_on_floor():
+	if not _seated and is_on_floor():
 		velocity.y = JUMP_SPEED
 
 
 func wave() -> void:
-	if is_on_floor() and _ground_speed() < 0.4:
+	if not _seated and is_on_floor() and _ground_speed() < 0.4:
 		_animation_tree.set(
 			&"parameters/gesture/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE
 		)
@@ -102,6 +149,8 @@ func is_moving() -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	if _seated:
+		return
 	_follow_target()
 	var top := run_speed if _wants_run else walk_speed
 	var desired := _wish * top
@@ -184,11 +233,19 @@ func _build_tree() -> AnimationNodeBlendTree:
 	gesture.fadein_time = 0.3
 	gesture.fadeout_time = 0.4
 
+	var sit_node := AnimationNodeAnimation.new()
+	sit_node.animation = &"sit"
+	var seated := AnimationNodeBlend2.new()
+
 	var tree := AnimationNodeBlendTree.new()
 	tree.add_node(&"locomotion", locomotion)
 	tree.add_node(&"wave", wave_node)
 	tree.add_node(&"gesture", gesture)
+	tree.add_node(&"sit", sit_node)
+	tree.add_node(&"seated", seated)
 	tree.connect_node(&"gesture", 0, &"locomotion")
 	tree.connect_node(&"gesture", 1, &"wave")
-	tree.connect_node(&"output", 0, &"gesture")
+	tree.connect_node(&"seated", 0, &"gesture")
+	tree.connect_node(&"seated", 1, &"sit")
+	tree.connect_node(&"output", 0, &"seated")
 	return tree

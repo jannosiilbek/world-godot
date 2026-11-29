@@ -13,7 +13,7 @@ godot --headless --path . --import
 python3 .claude/skills/godot-nodes-scenes/scripts/check_godot_project.py .
 godot --headless --path . --script .claude/skills/godot-gdscript/assets/check_scripts_compile.gd
 godot --headless --path . --script res://tests/test_runner.gd
-uvx --from "gdtoolkit==4.*" gdformat addons camera characters tests tools world
+uvx --from "gdtoolkit==4.*" gdformat addons camera characters tests tools ui vehicles world
 uvx --from "gdtoolkit==4.*" gdlint .
 ```
 
