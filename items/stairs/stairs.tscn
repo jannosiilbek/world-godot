@@ -1,4 +1,4 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=15 format=3]
 
 [ext_resource type="Material" path="res://items/materials/concrete.tres" id="1_concrete"]
 
@@ -32,13 +32,31 @@ add_uv2 = true
 material = ExtResource("1_concrete")
 size = Vector3(2.4, 1.08, 0.32)
 
-[sub_resource type="BoxShape3D" id="BoxShape3D_ramp"]
-size = Vector3(2.4, 0.1, 2.203)
+[sub_resource type="ConvexPolygonShape3D" id="ConvexPolygonShape3D_walk"]
+points = PackedVector3Array(-1.2, 0, 0.3, -1.2, 0, -1.92, -1.2, 1.08, -1.92, -1.2, 1.08, -1.6, 1.2, 0, 0.3, 1.2, 0, -1.92, 1.2, 1.08, -1.92, 1.2, 1.08, -1.6)
 
-[sub_resource type="BoxShape3D" id="BoxShape3D_body"]
-size = Vector3(2.4, 0.88, 1.52)
+[sub_resource type="BoxShape3D" id="BoxShape3D_step0"]
+size = Vector3(2.4, 0.18, 0.32)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_step1"]
+size = Vector3(2.4, 0.36, 0.32)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_step2"]
+size = Vector3(2.4, 0.54, 0.32)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_step3"]
+size = Vector3(2.4, 0.72, 0.32)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_step4"]
+size = Vector3(2.4, 0.90, 0.32)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_step5"]
+size = Vector3(2.4, 1.08, 0.32)
 
 [node name="Stairs" type="StaticBody3D"]
+editor_description = "Walking surface (layer 64): a wedge whose slope runs along the step edges, so the capsule glides up. The true steps (layer 32) are what feet, balls and the car touch."
+collision_layer = 64
+collision_mask = 0
 
 [node name="Step0" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.090, -0.160)
@@ -64,10 +82,33 @@ mesh = SubResource("BoxMesh_step4")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.540, -1.760)
 mesh = SubResource("BoxMesh_step5")
 
-[node name="Ramp" type="CollisionShape3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 0.87158, 0.49026, 0, -0.49026, 0.87158, 0, 0.4964, -0.9845)
-shape = SubResource("BoxShape3D_ramp")
+[node name="Walk" type="CollisionShape3D" parent="."]
+shape = SubResource("ConvexPolygonShape3D_walk")
 
-[node name="Body" type="CollisionShape3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.440, -1.160)
-shape = SubResource("BoxShape3D_body")
+[node name="Steps" type="StaticBody3D" parent="."]
+collision_layer = 32
+collision_mask = 0
+
+[node name="Step0" type="CollisionShape3D" parent="Steps"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.090, -0.160)
+shape = SubResource("BoxShape3D_step0")
+
+[node name="Step1" type="CollisionShape3D" parent="Steps"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.180, -0.480)
+shape = SubResource("BoxShape3D_step1")
+
+[node name="Step2" type="CollisionShape3D" parent="Steps"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.270, -0.800)
+shape = SubResource("BoxShape3D_step2")
+
+[node name="Step3" type="CollisionShape3D" parent="Steps"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.360, -1.120)
+shape = SubResource("BoxShape3D_step3")
+
+[node name="Step4" type="CollisionShape3D" parent="Steps"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.450, -1.440)
+shape = SubResource("BoxShape3D_step4")
+
+[node name="Step5" type="CollisionShape3D" parent="Steps"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.540, -1.760)
+shape = SubResource("BoxShape3D_step5")

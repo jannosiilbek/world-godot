@@ -17,6 +17,7 @@ const PEOPLE: Array[Dictionary] = [
 const HINT_NONE := "Tap a person to take control"
 
 var _selected: Node3D  ## a Human or a Car
+var _grass: ShaderMaterial
 var _driver: Human  ## who is in the car, if anyone
 
 @onready var _camera: OrbitCamera = $OrbitCamera
@@ -40,7 +41,25 @@ func _ready() -> void:
 	_car.arrived.connect(_on_arrived.bind(_car))
 	_car.occupant_changed.connect(_on_occupant_changed)
 	_camera.target = _people.get_child(0)
+	_grass = ($Grass as MultiMeshInstance3D).multimesh.mesh.surface_get_material(0)
 	_who.text = HINT_NONE
+
+
+## Tells the grass where people, balls and the car are, so it bends out of their way.
+func _process(_delta: float) -> void:
+	var pushers := PackedVector4Array()
+	for human: Human in get_tree().get_nodes_in_group(&"humans"):
+		if not human.is_seated():
+			var at := human.global_position
+			pushers.append(Vector4(at.x, at.y, at.z, 0.45))
+	for ball in get_tree().get_nodes_in_group(&"balls"):
+		var at: Vector3 = (ball as Node3D).global_position
+		pushers.append(Vector4(at.x, at.y - 0.25, at.z, 0.4))
+	for z in [-1.5, 0.0, 1.5]:
+		var at := _car.to_global(Vector3(0.0, 0.0, z))
+		pushers.append(Vector4(at.x, at.y, at.z, 1.35))
+	pushers.resize(24)
+	_grass.set_shader_parameter(&"pushers", pushers)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -147,4 +166,5 @@ func _give_brain(human: Human) -> void:
 func _clear_controllers(node: Node) -> void:
 	for child in node.get_children():
 		if child is WanderBrain or child is PlayerController or child is CarController:
+			node.remove_child(child)  # leaves now, so it can't cancel what comes next
 			child.queue_free()

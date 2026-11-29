@@ -13,6 +13,8 @@ const TESTS: Array[StringName] = [
 	&"test_person_drives_the_car_to_a_point",
 	&"test_a_person_in_the_way_stops_the_door",
 	&"test_limbs_follow_the_skeleton",
+	&"test_person_climbs_the_stairs",
+	&"test_person_walks_round_a_pillar",
 ]
 
 var passed := 0
@@ -183,4 +185,51 @@ func test_limbs_follow_the_skeleton() -> bool:
 	var height := top.global_position.y - human.global_position.y
 	check(height < 2.0, "no limb floats above the person (%s %.2f)" % [top.name, height])
 	human.queue_free()
+	return true
+
+
+## Walks `human` to `goal` among `items` on flat ground; returns where they ended up.
+func _walk_among(items: Array[Node3D], start: Vector3, goal: Vector3) -> Vector3:
+	var ground := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = WorldBoundaryShape3D.new()
+	ground.add_child(shape)
+	root.add_child(ground)
+	for item in items:
+		root.add_child(item)
+	var human := HUMAN_SCENE.instantiate() as Human
+	human.avatar = TEST_AVATAR
+	human.position = start
+	root.add_child(human)
+	for i in 10:
+		await physics_frame
+	human.go_to(goal)
+	for i in 900:
+		await physics_frame
+		if human.global_position.distance_to(goal) < 0.4:
+			break
+	var end := human.global_position
+	human.queue_free()
+	for item in items:
+		item.queue_free()
+	ground.queue_free()
+	return end
+
+
+func test_person_climbs_the_stairs() -> bool:
+	var stairs := (load("res://items/stairs/stairs.tscn") as PackedScene).instantiate() as Node3D
+	var top := (load("res://items/block/block.tscn") as PackedScene).instantiate() as Node3D
+	top.position = Vector3(0, 0, -2.92)
+	var end: Vector3 = await _walk_among([stairs, top], Vector3(0, 0, 2), Vector3(0, 1.08, -2.8))
+	check(end.y > 1.0, "reached the top of the stairs (y %.2f)" % end.y)
+	return true
+
+
+func test_person_walks_round_a_pillar() -> bool:
+	var pillar := (load("res://items/pillar/pillar.tscn") as PackedScene).instantiate() as Node3D
+	var end: Vector3 = await _walk_among([pillar], Vector3(0, 0, 3), Vector3(0, 0, -3))
+	check(
+		end.distance_to(Vector3(0, 0, -3)) < 0.5,
+		"got past the pillar (%.2f m off)" % end.distance_to(Vector3(0, 0, -3))
+	)
 	return true

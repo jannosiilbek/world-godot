@@ -33,6 +33,9 @@ Each visible moving part is a physics body:
 - **The car door:** it is a rigid body on a Jolt hinge, swung by a torque motor (`vehicles/car/car.gd`). Anyone in its way stops it.
 - **Getting in:** the person waits clear of the door while it swings, sits on the sill, swings the legs in and slides into the seat. Feet go to the pedals and hands to the steering wheel by IK (TwoBoneIK3D).
 - **The camera:** it stops at walls, the car and other people, never inside them.
+- **Feet:** they stand on the real ground. The walking capsule glides up stairs on a smooth slope, so a foot placer (`characters/human/foot_placer.gd`) casts a ray under each foot against the true steps. IK then moves the foot there and lowers the hips when needed.
+- **Grass:** it bends away from people, balls and the car (`world/grass/grass.gdshader`, fed by `world/main.gd`).
+- **Obstacles:** someone walking head-on into a pillar or wall steps round it, towards the side their goal is on.
 
 ## Run from source
 

@@ -33,6 +33,10 @@ var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var _seated := false
 var _sit_tween: Tween
 var _ik: TwoBoneIK3D
+var _foot_ik: TwoBoneIK3D
+var _detour := Vector3.ZERO  ## sideways way round an obstacle, while _detour_time > 0
+var _detour_time := 0.0
+var _stuck_time := 0.0
 var _limbs := LimbColliders.new()
 
 @onready var _model: Node3D = $Model
@@ -53,10 +57,39 @@ func _ready() -> void:
 	for mesh: MeshInstance3D in instance.find_children("*", "MeshInstance3D", true, false):
 		_fix_materials(mesh)
 	var skeleton := instance.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+	_build_foot_placement(skeleton)
 	_ik = _build_ik(skeleton)
 	_limbs.name = "Limbs"
 	add_child(_limbs)
 	_limbs.build(skeleton)
+
+
+## Feet on the true ground (steps, slopes): a FootPlacer sets the targets, an IK bends the legs.
+func _build_foot_placement(skeleton: Skeleton3D) -> void:
+	var placer := FootPlacer.new()
+	placer.name = "FootPlacer"
+	placer.human = self
+	_foot_ik = TwoBoneIK3D.new()
+	_foot_ik.name = "FootIK"
+	_foot_ik.setting_count = 2
+	for i in 2:
+		var side := "L" if i == 0 else "R"
+		var target := Marker3D.new()
+		target.name = "Foot%sTarget" % side
+		target.top_level = true
+		add_child(target)
+		placer.targets.append(target)
+		var pole := Marker3D.new()  # knees bend forwards
+		pole.name = "Knee%sPole" % side
+		pole.position = Vector3(0.12 if i == 0 else -0.12, 0.6, -1.5)
+		add_child(pole)
+		_foot_ik.set_root_bone_name(i, "Bip01 %s Thigh" % side)
+		_foot_ik.set_middle_bone_name(i, "Bip01 %s Calf" % side)
+		_foot_ik.set_end_bone_name(i, "Bip01 %s Foot" % side)
+		_foot_ik.set_target_node(i, target.get_path())
+		_foot_ik.set_pole_node(i, pole.get_path())
+	skeleton.add_child(placer)
+	skeleton.add_child(_foot_ik)
 
 
 ## Legs and arms reach for targets (pedals, steering wheel) while seated.
@@ -170,6 +203,7 @@ func _blend_sit(ik_to: float, to: float) -> void:
 		SIT_BLEND_TIME
 	)
 	_sit_tween.tween_property(_ik, "influence", ik_to, SIT_BLEND_TIME)
+	_sit_tween.tween_property(_foot_ik, "influence", 1.0 - to, SIT_BLEND_TIME)
 
 
 func jump() -> void:
@@ -203,6 +237,7 @@ func _physics_process(delta: float) -> void:
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
 	move_and_slide()
+	_avoid_obstacles(delta)
 
 	if horizontal.length() > 0.05:
 		var target_yaw := atan2(-horizontal.x, -horizontal.z)
@@ -225,8 +260,38 @@ func _follow_target() -> void:
 		arrived.emit(true)
 		return
 	_wish = to.normalized()
+	if _detour_time > 0.0:
+		_wish = (_detour * 0.85 + _wish * 0.15).normalized()
 	# arrive at a walk, and ease off in the last metre so the stop isn't abrupt
 	_wants_run = _target_run and to.length() > 2.0
+
+
+## Walking into a pillar, a wall or the car head-on: step sideways round it for a moment,
+## towards the side the target is on. Give up on a target after a long time without progress.
+func _avoid_obstacles(delta: float) -> void:
+	_detour_time -= delta
+	if _target == null:
+		_stuck_time = 0.0
+		return
+	_stuck_time = _stuck_time + delta if _ground_speed() < 0.2 else 0.0
+	if _stuck_time > 4.0:
+		_cancel_target()
+		_wish = Vector3.ZERO
+		return
+	if _stuck_time < 0.3 or _detour_time > 0.0:
+		return  # still moving: sliding and climbing take care of it
+	for i in get_slide_collision_count():
+		var normal := get_slide_collision(i).get_normal()
+		normal.y = 0.0
+		if normal.length() < 0.5:
+			continue
+		normal = normal.normalized()
+		var to: Vector3 = (_target as Vector3) - global_position
+		if to.normalized().dot(normal) > -0.5:
+			continue  # glancing: sliding along it already works
+		var side := Vector3(normal.z, 0.0, -normal.x)
+		_detour = side if side.dot(to) >= 0.0 else -side
+		_detour_time = 0.8
 
 
 func _cancel_target() -> void:
