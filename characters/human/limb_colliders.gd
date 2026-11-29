@@ -56,7 +56,7 @@ func build(skeleton: Skeleton3D) -> void:
 		else:
 			var capsule := CapsuleShape3D.new()
 			capsule.radius = radius
-			capsule.height = maxf(_length(from, to) + radius, radius * 2.0)
+			capsule.height = maxf(_length(from, to), radius * 2.0)  # ends at the joints
 			shape.shape = capsule
 		body.add_child(shape)
 		add_child(body)

@@ -237,6 +237,7 @@ func _physics_process(delta: float) -> void:
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
 	move_and_slide()
+	_push_bodies()
 	_avoid_obstacles(delta)
 
 	if horizontal.length() > 0.05:
@@ -264,6 +265,21 @@ func _follow_target() -> void:
 		_wish = (_detour * 0.85 + _wish * 0.15).normalized()
 	# arrive at a walk, and ease off in the last metre so the stop isn't abrupt
 	_wants_run = _target_run and to.length() > 2.0
+
+
+## A ball or crate in the way gets nudged along, as a foot would, instead of stopping them.
+func _push_bodies() -> void:
+	for i in get_slide_collision_count():
+		var hit := get_slide_collision(i)
+		var body := hit.get_collider() as RigidBody3D
+		if body == null:
+			continue
+		var push := -hit.get_normal()
+		push.y = 0.0
+		var speed := maxf(_ground_speed(), 0.5)
+		body.apply_impulse(
+			push.normalized() * speed * body.mass * 0.6, hit.get_position() - body.global_position
+		)
 
 
 ## Walking into a pillar, a wall or the car head-on: step sideways round it for a moment,

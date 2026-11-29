@@ -3,7 +3,7 @@
 [ext_resource type="Script" path="res://characters/human/human.gd" id="1_human"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
-radius = 0.3
+radius = 0.38
 height = 1.8
 
 [node name="Human" type="CharacterBody3D" groups=["humans"]]

@@ -39,12 +39,12 @@ const DOOR_SETTLE := 0.04  ## rad from the goal counts as there
 ## the door swings (outside its arc), steps to ENTRY, sits on the sill, swings the legs in and
 ## slides into the seat. Feet go to the pedals and hands to the wheel by IK.
 const WAIT := Vector3(1.8, 0.0, -1.4)
-const ENTRY := Vector3(1.6, 0.0, 0.55)
-const SILL := Vector3(1.2, 0.08, 0.55)  ## root while sitting on the sill, facing outwards
+const ENTRY := Vector3(1.65, 0.0, 0.4)
+const SILL := Vector3(1.2, 0.08, 0.4)  ## root while sitting on the sill, facing outwards
 const SILL_YAW := deg_to_rad(75.0)
 const SWING := Vector3(0.6, -0.05, 0.66)  ## half way in, leaning in under the roof
 const SWING_ROLL := deg_to_rad(18.0)
-const FEET_OUTSIDE := [Vector3(1.6, 0.06, 0.82), Vector3(1.72, 0.06, 0.58)]
+const FEET_OUTSIDE := [Vector3(1.62, 0.06, 0.66), Vector3(1.75, 0.06, 0.43)]
 const FEET_OVER_SILL := [Vector3(0.95, 0.6, 1.05), Vector3(0.85, 0.6, 0.9)]
 const PEDALS := [Vector3(0.13, 0.22, 1.5), Vector3(-0.11, 0.22, 1.5)]
 
@@ -112,22 +112,17 @@ func _build_door(mesh: Node3D) -> void:
 	_door.global_transform = hinge
 	_door_closed = _door.transform
 	mesh.reparent(_door, true)
-	var box := AABB()
-	var first := true
+	# collision follows the door's real shape: one convex hull per part (panel, trim, window,
+	# mirror), so it touches exactly what you see
 	for part: MeshInstance3D in (
 		[mesh as MeshInstance3D] + mesh.find_children("*", "MeshInstance3D")
 	):
-		if part.name.contains("Mirror"):
-			continue
-		var b: AABB = hinge.affine_inverse() * part.global_transform * part.get_aabb()
-		box = b if first else box.merge(b)
-		first = false
-	var shape := CollisionShape3D.new()
-	var box_shape := BoxShape3D.new()
-	box_shape.size = box.size
-	shape.shape = box_shape
-	shape.position = box.get_center()
-	_door.add_child(shape)
+		var to_body := hinge.affine_inverse() * part.global_transform
+		var hull := ConvexPolygonShape3D.new()
+		hull.points = to_body * part.mesh.create_convex_shape(true, true).points
+		var shape := CollisionShape3D.new()
+		shape.shape = hull
+		_door.add_child(shape)
 	add_collision_exception_with(_door)
 
 
@@ -218,6 +213,12 @@ func swing_door(open: bool, patience := 6.0) -> bool:
 	return true
 
 
+## Closes the door, waiting for whoever is in the way to move.
+func _close_door() -> void:
+	while not await swing_door(false, 2.0):
+		await get_tree().create_timer(0.5).timeout
+
+
 ## The door's angle about its hinge, 0 closed, DOOR_OPEN_ANGLE fully open.
 func door_angle() -> float:
 	var now := transform.affine_inverse() * _door.global_transform
@@ -232,7 +233,7 @@ func _door_speed() -> float:
 ## Closed: lock the door to the body (frozen, no joint), so it rides along without flapping.
 func _latch_door() -> void:
 	_door.freeze = true
-	_door.transform = _door_closed
+	_door.global_transform = global_transform * _door_closed
 	if _door_hinge:
 		_door_hinge.queue_free()
 		_door_hinge = null
@@ -241,6 +242,8 @@ func _latch_door() -> void:
 ## Torque motor: springs the door towards its goal angle, limited so anything in the way wins.
 func _drive_door() -> void:
 	if _door.freeze:
+		# A frozen rigid body does not follow its moving parent by itself: carry it along.
+		_door.global_transform = global_transform * _door_closed
 		return
 	var error := _door_goal - door_angle()
 	var torque := clampf(
@@ -261,12 +264,13 @@ func board(human: Human) -> void:
 			_busy = false
 			return
 	if not await swing_door(true):
+		await _close_door()  # someone was in the way: try again later
 		_busy = false
 		return
 	human.go_to(to_global(ENTRY))
 	if not await human.arrived:
+		await _close_door()
 		_busy = false
-		await swing_door(false)
 		return
 	occupant = human
 	_set_feet(FEET_OUTSIDE)
@@ -276,7 +280,7 @@ func board(human: Human) -> void:
 	await human.move_in_seat(_in_seat(SWING, 0.0, SWING_ROLL), 0.7).finished
 	_tween_feet(PEDALS, 0.6)
 	await human.move_in_seat(Transform3D.IDENTITY, 0.7).finished
-	await swing_door(false)
+	await _close_door()
 	_busy = false
 	occupant_changed.emit(human)
 
@@ -295,7 +299,10 @@ func _get_out(human: Human) -> void:
 	park()
 	while linear_velocity.length() > 0.3:
 		await get_tree().physics_frame
-	await swing_door(true)
+	while not await swing_door(true, 2.0):  # wait for whoever is outside to move
+		await get_tree().create_timer(0.5).timeout
+	while _someone_near(to_global(ENTRY), human):  # and room to stand up there
+		await get_tree().create_timer(0.3).timeout
 	_tween_feet(FEET_OVER_SILL, 0.6)
 	await human.move_in_seat(_in_seat(SWING, 0.0, SWING_ROLL), 0.7).finished
 	_tween_feet(FEET_OUTSIDE, 0.5)
@@ -306,8 +313,15 @@ func _get_out(human: Human) -> void:
 	occupant_changed.emit(null)
 	human.go_to(to_global(WAIT))
 	await human.arrived
-	await swing_door(false)
+	await _close_door()
 	_busy = false
+
+
+func _someone_near(point: Vector3, besides: Human) -> bool:
+	for other: Human in get_tree().get_nodes_in_group(&"humans"):
+		if other != besides and other.global_position.distance_to(point) < 0.9:
+			return true
+	return false
 
 
 ## A place for the person in the seat's space, from car space position, yaw and lean.

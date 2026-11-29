@@ -37,6 +37,8 @@ Each visible moving part is a physics body:
 - **Grass:** it bends away from people, balls and the car (`world/grass/grass.gdshader`, fed by `world/main.gd`).
 - **Obstacles:** someone walking head-on into a pillar or wall steps round it, towards the side their goal is on.
 
+To measure it, `godot --headless --path . --script res://tools/audit_clipping.gd` runs every interaction and prints the deepest overlap between any two bodies. Anything over about 2 cm would be visible.
+
 ## Run from source
 
 1. Install [Godot 4.7.2](https://godotengine.org/download) (standard, not .NET).

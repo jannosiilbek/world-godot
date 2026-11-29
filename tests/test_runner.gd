@@ -126,6 +126,9 @@ func test_person_drives_the_car_to_a_point() -> bool:
 	var flat := Vector2(car.global_position.x - goal.x, car.global_position.z - goal.z)
 	check(result == [true], "car reports arriving (got %s)" % [result])
 	check(flat.length() < 3.0, "car stopped near the goal (%.1f m away)" % flat.length())
+	var door := car.get_node("Door") as Node3D
+	var hinge := car.to_local(door.global_position)
+	check(hinge.distance_to(Vector3(1.22, 0.72, 1.12)) < 0.1, "closed door came along (%s)" % hinge)
 	var out := car.leave()
 	for i in 1800:
 		await physics_frame
