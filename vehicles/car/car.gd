@@ -19,7 +19,7 @@ const WHEELS := {
 }
 const MAX_ENGINE_FORCE := 2600.0  ## N at full throttle
 const MAX_BRAKE := 60.0
-const MAX_STEER := 0.55  ## rad at the front wheels
+const MAX_STEER := 0.42  ## rad at the front wheels (more and the tyre leaves the wheel arch)
 const STEER_SPEED := 1.6  ## rad/s, how fast the wheels turn
 const CRUISE_SPEED := 7.0  ## m/s when driving itself
 const ARRIVE_RADIUS := 1.2
@@ -126,10 +126,10 @@ func _path_to_door(from: Vector3) -> Array[Vector3]:
 	var door_local := door_spot.position
 	var points: Array[Vector3] = []
 	if local.x < door_local.x - 0.4:  # not already on the door side
-		var end_z := 3.0 if local.z > 0.0 else -2.9  # go round the nearer end
+		var end_z := 3.3 if local.z > 0.0 else -3.2  # go round the nearer end
 		if absf(local.z) < absf(end_z) + 0.3:
 			points.append(
-				to_global(Vector3(signf(local.x) * 1.7 if local.x < -0.5 else local.x, 0, end_z))
+				to_global(Vector3(signf(local.x) * 1.9 if local.x < -0.5 else local.x, 0, end_z))
 			)
 		points.append(to_global(Vector3(door_local.x, 0, end_z)))
 	points.append(door_spot.global_position)
@@ -249,3 +249,6 @@ func _build_wheel(model: Node3D, wheel_name: StringName, steer: bool) -> void:
 	for pad: Node3D in group.find_children("*BrakePad*", "Node3D", true, false):
 		pad.reparent(model, true)
 	group.reparent(wheel, true)
+	# The model ships with its front wheels turned (yaw, roll); keep only the spin about the axle.
+	var spin := group.basis.get_euler().x
+	group.basis = Basis(Vector3.RIGHT, spin).scaled(group.basis.get_scale())
