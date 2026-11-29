@@ -1,0 +1,89 @@
+# World (Godot)
+
+A small 3D world with realistic people, built with **Godot 4.7** and **Jolt physics**.
+Four people (Microsoft Rocketbox scans) walk around on their own with motion-captured animation;
+click one to take control.
+
+**Play in the browser:** https://jannosiilbek.github.io/world-godot/
+**Download (macOS, Windows, Linux):** [latest release](https://github.com/jannosiilbek/world-godot/releases/latest)
+
+| Control | Action |
+| --- | --- |
+| Click a person | Take control (others keep wandering) |
+| WASD / arrows | Move, relative to the camera |
+| Shift | Run |
+| Space | Jump |
+| E | Wave |
+| Drag / scroll | Look around / zoom |
+| Esc | Release |
+
+The browser build uses Godot's Compatibility renderer (WebGL 2), so it has no SSAO, SSIL or
+volumetric effects. The desktop builds use Forward+ with the full lighting.
+
+## Run from source
+
+1. Install [Godot 4.7.2](https://godotengine.org/download) (standard, not .NET).
+2. Open `project.godot` in Godot and press **F5**, or from a terminal:
+
+```sh
+godot --path .
+```
+
+## Project layout
+
+Folders are organised by feature, following the Godot manual's
+[project organization](https://docs.godotengine.org/en/stable/tutorials/best_practices/project_organization.html)
+guide: each feature's scene, script and assets live together, in `snake_case`.
+
+| Path | What it holds |
+| --- | --- |
+| `characters/human/` | `Human` (CharacterBody3D) with its control API, avatars and motion-capture clips |
+| `characters/player/` | `PlayerController`: keyboard input to a `Human` |
+| `characters/ai/` | `WanderBrain`: simple AI that walks people around |
+| `camera/` | Third-person orbit camera |
+| `items/` | Crates, balls, pillars, stairs, ramp, block, with shared materials and textures |
+| `world/` | Main scene, environment (sky, sun, fog), people list |
+| `ui/` | HUD |
+| `tests/` | Headless test runner (`godot --headless --script res://tests/test_runner.gd`) |
+| `tools/` | Project settings script and the Rocketbox → glTF export (Blender) |
+| `.claude/skills/` | Godot agent skills ([gamedev-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills)); see `AGENTS.md` |
+
+### Driving a person from code
+
+Every person has the same small API, whether the keyboard, an AI or a script drives it:
+
+```gdscript
+var sam: Human = $People/Sam
+sam.go_to(Vector3(6, 0, -3))          # walks there and emits `arrived(true)`
+sam.move(Vector3.FORWARD, true)       # run in a direction until told otherwise
+sam.jump()
+sam.wave()
+sam.stop()
+```
+
+Add a person: one line in `PEOPLE` in `world/main.gd`. Add an item: a scene under `items/`,
+instanced in `world/main.tscn`.
+
+## Quality checks
+
+CI (`.github/workflows/ci.yml`) runs on every push and pull request:
+
+- `gdformat --check` and `gdlint` ([gdtoolkit](https://github.com/Scony/godot-gdscript-toolkit))
+- headless import, a scene/resource path check, a compile check of every script
+- the test runner (exits non-zero on failure)
+- a headless run of the main scene that fails on any `ERROR` line
+- exports for Web, macOS, Windows and Linux; `main` deploys the web build to GitHub Pages,
+  and a `v*` tag publishes a release with all four builds.
+
+Run the same locally with the commands in [`AGENTS.md`](AGENTS.md).
+
+## Assets
+
+People and animation come from Microsoft Rocketbox (MIT); sky and surfaces are CC0.
+See [`CREDITS.md`](CREDITS.md). To rebuild the character files, download the Rocketbox sources
+into `tools/rocketbox/src` (see the header of `tools/rocketbox/export.py`) and run
+`blender -b -P tools/rocketbox/export.py -- avatars Male_Adult_01 ...` and `-- clips male female`.
+
+## Licence
+
+Code: MIT, see [`LICENSE`](LICENSE). Assets: see [`CREDITS.md`](CREDITS.md).

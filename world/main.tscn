@@ -1,0 +1,93 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="Script" path="res://world/main.gd" id="1_main"]
+[ext_resource type="Environment" path="res://world/environment/world_environment.tres" id="2_env"]
+[ext_resource type="PackedScene" path="res://items/crate/crate.tscn" id="3_crate"]
+[ext_resource type="PackedScene" path="res://items/ball/ball.tscn" id="4_ball"]
+[ext_resource type="PackedScene" path="res://items/pillar/pillar.tscn" id="5_pillar"]
+[ext_resource type="PackedScene" path="res://items/stairs/stairs.tscn" id="6_stairs"]
+[ext_resource type="PackedScene" path="res://items/block/block.tscn" id="7_block"]
+[ext_resource type="PackedScene" path="res://items/block/ramp.tscn" id="8_ramp"]
+[ext_resource type="PackedScene" path="res://camera/orbit_camera.tscn" id="9_camera"]
+[ext_resource type="PackedScene" path="res://ui/hud.tscn" id="10_hud"]
+[ext_resource type="Material" path="res://world/environment/grass.tres" id="11_grass"]
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_ground"]
+material = ExtResource("11_grass")
+size = Vector2(500, 500)
+
+[sub_resource type="WorldBoundaryShape3D" id="WorldBoundaryShape3D_ground"]
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = ExtResource("2_env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.642788, -0.541675, 0.541675, 0, 0.707107, 0.707107, -0.766044, -0.454519, 0.454519, 0, 10, 0)
+light_color = Color(1, 0.96, 0.9, 1)
+light_energy = 1.6
+shadow_enabled = true
+directional_shadow_max_distance = 60.0
+
+[node name="Ground" type="StaticBody3D" parent="."]
+
+[node name="Mesh" type="MeshInstance3D" parent="Ground"]
+mesh = SubResource("PlaneMesh_ground")
+
+[node name="Collision" type="CollisionShape3D" parent="Ground"]
+shape = SubResource("WorldBoundaryShape3D_ground")
+
+[node name="Items" type="Node3D" parent="."]
+
+[node name="Stairs" parent="Items" instance=ExtResource("6_stairs")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, 6, 0, 0)
+
+[node name="Block" parent="Items" instance=ExtResource("7_block")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, 6, 0, -2.92)
+
+[node name="Ramp" parent="Items" instance=ExtResource("8_ramp")]
+transform = Transform3D(-1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, -1.00000, 6, 0, -7.92)
+
+[node name="Pillar0" parent="Items" instance=ExtResource("5_pillar")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, -5, 0, -4)
+
+[node name="Pillar1" parent="Items" instance=ExtResource("5_pillar")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, -5, 0, 4)
+
+[node name="Pillar2" parent="Items" instance=ExtResource("5_pillar")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, -9, 0, -4)
+
+[node name="Pillar3" parent="Items" instance=ExtResource("5_pillar")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, -9, 0, 4)
+
+[node name="Crate0" parent="Items" instance=ExtResource("3_crate")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, -2.0, 0.3, -6)
+
+[node name="Crate1" parent="Items" instance=ExtResource("3_crate")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, -1.38, 0.3, -6)
+
+[node name="Crate2" parent="Items" instance=ExtResource("3_crate")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, -0.76, 0.3, -6)
+
+[node name="Crate3" parent="Items" instance=ExtResource("3_crate")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, -2.0, 0.9199999999999999, -6)
+
+[node name="Crate4" parent="Items" instance=ExtResource("3_crate")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, -1.38, 0.9199999999999999, -6)
+
+[node name="Crate5" parent="Items" instance=ExtResource("3_crate")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, -0.76, 0.9199999999999999, -6)
+
+[node name="Ball" parent="Items" instance=ExtResource("4_ball")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, 2, 0.25, -3)
+
+[node name="Ball2" parent="Items" instance=ExtResource("4_ball")]
+transform = Transform3D(1.00000, 0, -0.00000, 0, 1, 0, 0.00000, 0, 1.00000, 3, 0.25, -5)
+
+[node name="People" type="Node3D" parent="."]
+
+[node name="OrbitCamera" parent="." instance=ExtResource("9_camera")]
+
+[node name="Hud" parent="." instance=ExtResource("10_hud")]

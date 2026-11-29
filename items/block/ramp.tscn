@@ -1,0 +1,20 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Material" path="res://items/materials/concrete.tres" id="1_concrete"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_ramp"]
+material = ExtResource("1_concrete")
+size = Vector3(2.4, 0.2, 4.143)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_ramp"]
+size = Vector3(2.4, 0.2, 4.143)
+
+[node name="Ramp" type="StaticBody3D"]
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.96543, 0.26067, 0, -0.26067, 0.96543, 0, 0.4435, -2.0261)
+mesh = SubResource("BoxMesh_ramp")
+
+[node name="Collision" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.96543, 0.26067, 0, -0.26067, 0.96543, 0, 0.4435, -2.0261)
+shape = SubResource("BoxShape3D_ramp")

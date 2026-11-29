@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.7.2
+
+jobs:
+  lint:
+    name: Lint and format (gdtoolkit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - name: gdformat --check
+        run: uvx --from "gdtoolkit==4.*" gdformat --check camera characters tests tools world
+      - name: gdlint
+        run: uvx --from "gdtoolkit==4.*" gdlint .
+
+  test:
+    name: Import, compile and test (headless)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: ${{ env.GODOT_VERSION }}
+          use-dotnet: false
+          include-templates: false
+      - name: Import project (fresh checkout has no .godot/)
+        run: godot --headless --path . --import
+      - name: Scene and resource paths
+        run: python3 .claude/skills/godot-nodes-scenes/scripts/check_godot_project.py .
+      - name: Every script compiles
+        run: godot --headless --path . --script .claude/skills/godot-gdscript/assets/check_scripts_compile.gd
+      - name: Tests
+        timeout-minutes: 5
+        run: godot --headless --path . --script res://tests/test_runner.gd
+      - name: Main scene runs without errors
+        run: |
+          godot --headless --path . --quit-after 300 > run.log 2>&1 || true
+          cat run.log
+          if grep -nE "SCRIPT ERROR|^ERROR:" run.log; then exit 1; fi
+
+  export:
+    name: Export ${{ matrix.preset }}
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { preset: Web, path: build/web/index.html }
+          - { preset: macOS, path: build/macos/World.zip }
+          - { preset: Windows, path: build/windows/World.exe }
+          - { preset: Linux, path: build/linux/World.x86_64 }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: ${{ env.GODOT_VERSION }}
+          use-dotnet: false
+          include-templates: true
+      - run: godot --headless --path . --import
+      - name: Export
+        run: |
+          mkdir -p "$(dirname '${{ matrix.path }}')"
+          godot --headless --path . --export-release "${{ matrix.preset }}" "${{ matrix.path }}"
+          test -s "${{ matrix.path }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: World-${{ matrix.preset }}
+          path: ${{ startsWith(matrix.preset, 'Web') && 'build/web' || matrix.path }}
+      - if: matrix.preset == 'Web' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: build/web
+
+  pages:
+    name: Deploy web build to GitHub Pages
+    if: github.ref == 'refs/heads/main'
+    needs: export
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: export
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Package
+        run: |
+          cd artifacts
+          cp World-macOS/World.zip World-macOS.zip
+          (cd World-Windows && zip -r ../World-Windows.zip .)
+          (cd World-Linux && zip -r ../World-Linux.zip .)
+          (cd World-Web && zip -r ../World-Web.zip .)
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/World-macOS.zip
+            artifacts/World-Windows.zip
+            artifacts/World-Linux.zip
+            artifacts/World-Web.zip
+          generate_release_notes: true

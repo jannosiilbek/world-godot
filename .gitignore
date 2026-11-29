@@ -1,0 +1,9 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Exports and local tooling
+/build/
+/tools/rocketbox/src/
+*.translation
+.DS_Store

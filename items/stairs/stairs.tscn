@@ -1,0 +1,67 @@
+[gd_scene load_steps=10 format=3]
+
+[ext_resource type="Material" path="res://items/materials/concrete.tres" id="1_concrete"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_step0"]
+material = ExtResource("1_concrete")
+size = Vector3(2.4, 0.18, 0.32)
+
+[sub_resource type="BoxMesh" id="BoxMesh_step1"]
+material = ExtResource("1_concrete")
+size = Vector3(2.4, 0.36, 0.32)
+
+[sub_resource type="BoxMesh" id="BoxMesh_step2"]
+material = ExtResource("1_concrete")
+size = Vector3(2.4, 0.54, 0.32)
+
+[sub_resource type="BoxMesh" id="BoxMesh_step3"]
+material = ExtResource("1_concrete")
+size = Vector3(2.4, 0.72, 0.32)
+
+[sub_resource type="BoxMesh" id="BoxMesh_step4"]
+material = ExtResource("1_concrete")
+size = Vector3(2.4, 0.90, 0.32)
+
+[sub_resource type="BoxMesh" id="BoxMesh_step5"]
+material = ExtResource("1_concrete")
+size = Vector3(2.4, 1.08, 0.32)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_ramp"]
+size = Vector3(2.4, 0.1, 2.203)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_body"]
+size = Vector3(2.4, 0.88, 1.52)
+
+[node name="Stairs" type="StaticBody3D"]
+
+[node name="Step0" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.090, -0.160)
+mesh = SubResource("BoxMesh_step0")
+
+[node name="Step1" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.180, -0.480)
+mesh = SubResource("BoxMesh_step1")
+
+[node name="Step2" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.270, -0.800)
+mesh = SubResource("BoxMesh_step2")
+
+[node name="Step3" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.360, -1.120)
+mesh = SubResource("BoxMesh_step3")
+
+[node name="Step4" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.450, -1.440)
+mesh = SubResource("BoxMesh_step4")
+
+[node name="Step5" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.540, -1.760)
+mesh = SubResource("BoxMesh_step5")
+
+[node name="Ramp" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.87158, 0.49026, 0, -0.49026, 0.87158, 0, 0.4964, -0.9845)
+shape = SubResource("BoxShape3D_ramp")
+
+[node name="Body" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.440, -1.160)
+shape = SubResource("BoxShape3D_body")
