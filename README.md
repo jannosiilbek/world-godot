@@ -25,6 +25,15 @@ and ambient occlusion on the static world, probes for the people), the ground ha
 swaying in the wind, faces use 2048 px textures and skin uses a wrapped, rim-lit material.
 The desktop builds use Forward+ and add real-time SSAO/SSIL on top.
 
+## Nothing passes through anything
+
+Each visible moving part is a physics body:
+
+- **People:** every person has a capsule for walking, plus solid limbs (`characters/human/limb_colliders.gd`). Head, torso, arms, hands and legs are kinematic bodies that follow the animated skeleton every physics step, so they push balls and stop doors.
+- **The car door:** it is a rigid body on a Jolt hinge, swung by a torque motor (`vehicles/car/car.gd`). Anyone in its way stops it.
+- **Getting in:** the person waits clear of the door while it swings, sits on the sill, swings the legs in and slides into the seat. Feet go to the pedals and hands to the steering wheel by IK (TwoBoneIK3D).
+- **The camera:** it stops at walls, the car and other people, never inside them.
+
 ## Run from source
 
 1. Install [Godot 4.7.2](https://godotengine.org/download) (standard, not .NET).

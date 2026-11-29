@@ -32,6 +32,8 @@ var _target_run := false
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var _seated := false
 var _sit_tween: Tween
+var _ik: TwoBoneIK3D
+var _limbs := LimbColliders.new()
 
 @onready var _model: Node3D = $Model
 @onready var _animation_player: AnimationPlayer = $AnimationPlayer
@@ -50,6 +52,32 @@ func _ready() -> void:
 	_animation_tree.active = true
 	for mesh: MeshInstance3D in instance.find_children("*", "MeshInstance3D", true, false):
 		_fix_materials(mesh)
+	var skeleton := instance.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+	_ik = _build_ik(skeleton)
+	_limbs.name = "Limbs"
+	add_child(_limbs)
+	_limbs.build(skeleton)
+
+
+## Legs and arms reach for targets (pedals, steering wheel) while seated.
+## Order: left leg, right leg, left arm, right arm.
+func _build_ik(skeleton: Skeleton3D) -> TwoBoneIK3D:
+	var ik := TwoBoneIK3D.new()
+	ik.name = "SeatIK"
+	ik.influence = 0.0
+	ik.setting_count = 4
+	var chains := [
+		["Bip01 L Thigh", "Bip01 L Calf", "Bip01 L Foot"],
+		["Bip01 R Thigh", "Bip01 R Calf", "Bip01 R Foot"],
+		["Bip01 L UpperArm", "Bip01 L Forearm", "Bip01 L Hand"],
+		["Bip01 R UpperArm", "Bip01 R Forearm", "Bip01 R Hand"],
+	]
+	for i in chains.size():
+		ik.set_root_bone_name(i, chains[i][0])
+		ik.set_middle_bone_name(i, chains[i][1])
+		ik.set_end_bone_name(i, chains[i][2])
+	skeleton.add_child(ik)
+	return ik
 
 
 ## The FBX->glTF export leaves metallic at the glTF default of 1, which renders skin like metal.
@@ -92,9 +120,10 @@ func is_seated() -> bool:
 	return _seated
 
 
-## Sit on `seat` (a Node3D at seat level, facing the way the person should face): the body
-## becomes part of the seat's object and physics stops moving it.
-func sit_in(seat: Node3D) -> void:
+## Sit down where they stand, becoming part of `seat` (a Node3D the person is moved within
+## afterwards with `move_in_seat`). `reach` are IK targets, in order: left foot, right foot,
+## left hand, right hand, knee pole, left elbow pole, right elbow pole.
+func sit_in(seat: Node3D, reach: Array[Node3D] = []) -> void:
 	_cancel_target()
 	_wish = Vector3.ZERO
 	velocity = Vector3.ZERO
@@ -103,9 +132,18 @@ func sit_in(seat: Node3D) -> void:
 	var keep := global_transform
 	reparent(seat, false)
 	global_transform = keep
-	_blend_sit(1.0)
+	if reach.size() == 7:
+		for i in 4:
+			_ik.set_target_node(i, reach[i].get_path())
+			_ik.set_pole_node(i, reach[4 if i < 2 else 5 + i - 2].get_path())
+	_blend_sit(1.0 if reach.size() == 7 else 0.0, 1.0)
+
+
+## Moves a seated person to `place` (in the seat's space) over `time` seconds.
+func move_in_seat(place: Transform3D, time: float) -> Tween:
 	var tween := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	tween.tween_property(self, "transform", Transform3D.IDENTITY, SIT_BLEND_TIME)
+	tween.tween_property(self, "transform", place, time)
+	return tween
 
 
 ## Leave the seat and stand at `spot` (world position) under `parent_node`.
@@ -116,13 +154,14 @@ func stand_up(parent_node: Node, spot: Vector3, facing: float) -> void:
 	velocity = Vector3.ZERO
 	$Collision.disabled = false
 	_seated = false
-	_blend_sit(0.0)
+	_blend_sit(0.0, 0.0)
 
 
-func _blend_sit(to: float) -> void:
+## Blends the sitting pose to `to` and the seat IK (feet and hands on their targets) to `ik_to`.
+func _blend_sit(ik_to: float, to: float) -> void:
 	if _sit_tween:
 		_sit_tween.kill()
-	_sit_tween = create_tween()
+	_sit_tween = create_tween().set_parallel()
 	var from: float = _animation_tree.get(&"parameters/seated/blend_amount")
 	_sit_tween.tween_method(
 		func(v: float) -> void: _animation_tree.set(&"parameters/seated/blend_amount", v),
@@ -130,6 +169,7 @@ func _blend_sit(to: float) -> void:
 		to,
 		SIT_BLEND_TIME
 	)
+	_sit_tween.tween_property(_ik, "influence", ik_to, SIT_BLEND_TIME)
 
 
 func jump() -> void:
@@ -149,6 +189,7 @@ func is_moving() -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	_limbs.follow()
 	if _seated:
 		return
 	_follow_target()

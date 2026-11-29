@@ -3,7 +3,12 @@ extends Node3D
 ## Third-person orbit camera: follows a target, drag with the mouse to look around,
 ## scroll to zoom. A SpringArm3D keeps it from clipping into walls.
 
-@export var target: Node3D
+## What the camera follows. Its own collision bodies are ignored by the spring arm, so the
+## camera stops at walls, the car and other people but never at the thing it is looking at.
+@export var target: Node3D:
+	set(value):
+		target = value
+		_exclude_target.call_deferred()
 @export var height := 1.4
 @export var follow_speed := 6.0
 @export var min_distance := 1.5
@@ -24,6 +29,17 @@ func _process(delta: float) -> void:
 	if target:
 		var goal := target.global_position + Vector3.UP * height
 		global_position = global_position.lerp(goal, clampf(follow_speed * delta, 0.0, 1.0))
+
+
+func _exclude_target() -> void:
+	_arm.clear_excluded_objects()
+	if target == null:
+		return
+	var bodies := target.find_children("*", "CollisionObject3D", true, false)
+	if target is CollisionObject3D:
+		bodies.append(target)
+	for body: CollisionObject3D in bodies:
+		_arm.add_excluded_object(body.get_rid())
 
 
 ## True when the last press/release moved enough to be a drag (so it isn't a click or tap).

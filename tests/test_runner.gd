@@ -4,12 +4,15 @@ extends SceneTree
 
 const HUMAN_SCENE := preload("res://characters/human/human.tscn")
 const TEST_AVATAR := preload("res://characters/human/models/male_adult_08.glb")
+const CAR_SCENE := preload("res://vehicles/car/car.tscn")
 
 const TESTS: Array[StringName] = [
 	&"test_walk_clip_is_made_in_place",
 	&"test_human_walks_to_a_point",
 	&"test_jolt_is_the_physics_engine",
 	&"test_person_drives_the_car_to_a_point",
+	&"test_a_person_in_the_way_stops_the_door",
+	&"test_limbs_follow_the_skeleton",
 ]
 
 var passed := 0
@@ -93,7 +96,7 @@ func test_person_drives_the_car_to_a_point() -> bool:
 	shape.shape = WorldBoundaryShape3D.new()
 	ground.add_child(shape)
 	root.add_child(ground)
-	var car := (load("res://vehicles/car/car.tscn") as PackedScene).instantiate() as Car
+	var car := CAR_SCENE.instantiate() as Car
 	root.add_child(car)
 	var human := HUMAN_SCENE.instantiate() as Human
 	human.avatar = TEST_AVATAR
@@ -101,12 +104,15 @@ func test_person_drives_the_car_to_a_point() -> bool:
 	root.add_child(human)
 	for i in 60:
 		await physics_frame
+	var seated: Array[Human] = []
+	car.occupant_changed.connect(func(who: Human) -> void: seated.append(who))
 	car.board(human)
-	for i in 900:
+	for i in 1500:
 		await physics_frame
-		if car.is_occupied():
+		if not seated.is_empty():
 			break
 	check(car.is_occupied() and human.is_seated(), "person walked to the door and sat in the car")
+	check(absf(car.door_angle()) < 0.05, "door is closed again")
 	var result: Array[bool] = []
 	car.arrived.connect(func(ok: bool) -> void: result.append(ok))
 	var goal := Vector3(0, 0, 25)
@@ -119,8 +125,62 @@ func test_person_drives_the_car_to_a_point() -> bool:
 	check(result == [true], "car reports arriving (got %s)" % [result])
 	check(flat.length() < 3.0, "car stopped near the goal (%.1f m away)" % flat.length())
 	var out := car.leave()
+	for i in 1800:
+		await physics_frame
+		if not human.is_seated() and absf(car.door_angle()) < 0.05 and i > 60:
+			break
 	check(out == human and not human.is_seated(), "driver got out")
+	var clear := car.to_local(human.global_position)
+	check(clear.x > 1.4, "driver stands clear of the door (x %.2f)" % clear.x)
+	check(absf(car.door_angle()) < 0.05, "door closed behind them (%.2f)" % car.door_angle())
 	car.queue_free()
 	human.queue_free()
 	ground.queue_free()
+	return true
+
+
+func test_a_person_in_the_way_stops_the_door() -> bool:
+	var ground := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = WorldBoundaryShape3D.new()
+	ground.add_child(shape)
+	root.add_child(ground)
+	var car := CAR_SCENE.instantiate() as Car
+	root.add_child(car)
+	var human := HUMAN_SCENE.instantiate() as Human
+	human.avatar = TEST_AVATAR
+	human.position = Vector3(2.1, 0, 0.3)  # right in the door's swing
+	root.add_child(human)
+	for i in 30:
+		await physics_frame
+	var opened: bool = await car.swing_door(true, 2.0)
+	check(not opened, "door did not report fully open")
+	var angle := absf(car.door_angle())
+	check(angle > 0.05 and angle < 0.8, "door stopped against the person (%.2f rad)" % angle)
+	check(human.global_position.distance_to(Vector3(2.1, 0, 0.3)) < 0.15, "person was not shoved")
+	car.queue_free()
+	human.queue_free()
+	ground.queue_free()
+	return true
+
+
+func test_limbs_follow_the_skeleton() -> bool:
+	var human := HUMAN_SCENE.instantiate() as Human
+	human.avatar = TEST_AVATAR
+	root.add_child(human)
+	for i in 10:
+		await physics_frame
+	var limbs := human.get_node("Limbs") as LimbColliders
+	check(limbs.bodies.size() == 12, "12 limb bodies (got %d)" % limbs.bodies.size())
+	var head := limbs.bodies[1]
+	check(
+		head.global_position.y > 1.5, "head body is at head height (%.2f)" % head.global_position.y
+	)
+	var top := limbs.bodies[0]
+	for body in limbs.bodies:
+		if body.global_position.y > top.global_position.y:
+			top = body
+	var height := top.global_position.y - human.global_position.y
+	check(height < 2.0, "no limb floats above the person (%s %.2f)" % [top.name, height])
+	human.queue_free()
 	return true

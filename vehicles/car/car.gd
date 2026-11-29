@@ -6,6 +6,10 @@ extends VehicleBody3D
 ##
 ## Drive it by hand (`drive(throttle, steer, brake)`) or let the autopilot take it to a point
 ## (`drive_to(point)`); `arrived` fires when it has stopped there.
+##
+## Nothing passes through anything: the driver's door is its own rigid body on a hinge, swung
+## by a torque motor, so a person (capsule or limb) in its way stops it. Getting in and out is
+## choreographed so the person waits clear of the door's swing while it moves.
 
 signal arrived(success: bool)
 signal occupant_changed(human: Human)
@@ -23,7 +27,26 @@ const MAX_STEER := 0.42  ## rad at the front wheels (more and the tyre leaves th
 const STEER_SPEED := 1.6  ## rad/s, how fast the wheels turn
 const CRUISE_SPEED := 7.0  ## m/s when driving itself
 const ARRIVE_RADIUS := 1.2
-const DOOR_OPEN_ANGLE := -deg_to_rad(68.0)  ## negative swings the left door outwards
+
+const DOOR_OPEN_ANGLE := -deg_to_rad(68.0)  ## about the hinge; negative swings outwards
+const DOOR_MASS := 25.0
+const DOOR_STIFFNESS := 500.0  ## N·m per rad of the door motor
+const DOOR_DAMPING := 220.0  ## N·m per rad/s
+const DOOR_MAX_TORQUE := 180.0  ## a person in the way is stronger than this
+const DOOR_SETTLE := 0.04  ## rad from the goal counts as there
+
+## Getting in, in the car's space (x left, y up, z forward). The person stands at WAIT while
+## the door swings (outside its arc), steps to ENTRY, sits on the sill, swings the legs in and
+## slides into the seat. Feet go to the pedals and hands to the wheel by IK.
+const WAIT := Vector3(1.8, 0.0, -1.4)
+const ENTRY := Vector3(1.6, 0.0, 0.55)
+const SILL := Vector3(1.2, 0.08, 0.55)  ## root while sitting on the sill, facing outwards
+const SILL_YAW := deg_to_rad(75.0)
+const SWING := Vector3(0.6, -0.05, 0.66)  ## half way in, leaning in under the roof
+const SWING_ROLL := deg_to_rad(18.0)
+const FEET_OUTSIDE := [Vector3(1.6, 0.06, 0.82), Vector3(1.72, 0.06, 0.58)]
+const FEET_OVER_SILL := [Vector3(0.95, 0.6, 1.05), Vector3(0.85, 0.6, 0.9)]
+const PEDALS := [Vector3(0.13, 0.22, 1.5), Vector3(-0.11, 0.22, 1.5)]
 
 var occupant: Human
 
@@ -32,21 +55,26 @@ var _steer_input := 0.0
 var _brake_input := 0.0
 var _target: Variant = null  ## Vector3 while driving itself somewhere
 var _reverse_until := 0.0
-var _door: Node3D
 var _steering_wheel: Node3D
+var _door: RigidBody3D
+var _door_hinge: HingeJoint3D
+var _door_closed: Transform3D  ## the door body's closed transform, in the car's space
+var _door_goal := 0.0
+var _busy := false  ## someone is getting in or out
+var _reach: Array[Node3D] = []  ## IK targets for the driver, see Human.sit_in
 
 @onready var seat: Marker3D = $DriverSeat
-@onready var door_spot: Marker3D = $DoorSpot
 @onready var _model_root: Node3D = $Model
 
 
 func _ready() -> void:
 	var model := _model_root.get_child(0) as Node3D
-	_door = model.find_child("BodyDoorLColor1", true, false) as Node3D
 	_steering_wheel = model.find_child("InteriorSteeringCylinder", true, false) as Node3D
 	for wheel_name: StringName in WHEELS:
 		_build_wheel(model, wheel_name, WHEELS[wheel_name])
 	_make_glass_see_through(model)
+	_build_door(model.find_child("BodyDoorLColor1", true, false) as Node3D)
+	_build_reach_targets()
 
 
 ## The model's glass uses KHR_materials_transmission, which Godot imports as opaque.
@@ -66,6 +94,68 @@ func _make_glass_see_through(model: Node3D) -> void:
 				glass.metallic_specular = 1.0
 				glass.cull_mode = BaseMaterial3D.CULL_DISABLED
 			mesh.set_surface_override_material(i, glass)
+
+
+## Turns the door mesh (whose origin is the hinge, with the hinge along its local Z) into a
+## rigid body. Closed, it is frozen to the car; open, it hangs on a HingeJoint3D.
+func _build_door(mesh: Node3D) -> void:
+	_door = RigidBody3D.new()
+	_door.name = "Door"
+	_door.mass = DOOR_MASS
+	_door.collision_layer = 8
+	_door.collision_mask = 1 | 2 | 16  # world, people, limbs
+	_door.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+	_door.freeze = true
+	_door.can_sleep = false
+	add_child(_door)
+	var hinge := mesh.global_transform.orthonormalized()
+	_door.global_transform = hinge
+	_door_closed = _door.transform
+	mesh.reparent(_door, true)
+	var box := AABB()
+	var first := true
+	for part: MeshInstance3D in (
+		[mesh as MeshInstance3D] + mesh.find_children("*", "MeshInstance3D")
+	):
+		if part.name.contains("Mirror"):
+			continue
+		var b: AABB = hinge.affine_inverse() * part.global_transform * part.get_aabb()
+		box = b if first else box.merge(b)
+		first = false
+	var shape := CollisionShape3D.new()
+	var box_shape := BoxShape3D.new()
+	box_shape.size = box.size
+	shape.shape = box_shape
+	shape.position = box.get_center()
+	_door.add_child(shape)
+	add_collision_exception_with(_door)
+
+
+func _build_reach_targets() -> void:
+	var names := ["FootL", "FootR", "HandL", "HandR", "KneePole", "ElbowPoleL", "ElbowPoleR"]
+	var places := [
+		PEDALS[0],
+		PEDALS[1],
+		Vector3.ZERO,
+		Vector3.ZERO,
+		Vector3(0, 1.0, 1.4),
+		Vector3(0.7, 0.3, 0.8),
+		Vector3(-0.7, 0.3, 0.8)
+	]
+	for i in names.size():
+		var marker := Marker3D.new()
+		marker.name = names[i]
+		add_child(marker)
+		marker.position = places[i]
+		_reach.append(marker)
+	# hands on the rim, a quarter to three, turning with the wheel
+	var rim_side := _steering_wheel.global_basis.x.normalized()
+	for i in 2:
+		var hand := _reach[2 + i]
+		hand.global_position = (
+			_steering_wheel.global_position + rim_side * (0.17 if i == 0 else -0.17)
+		)
+		hand.reparent(_steering_wheel, true)
 
 
 ## Manual driving: throttle -1..1 (negative = reverse), steer -1..1 (positive = left), brake 0..1.
@@ -97,61 +187,166 @@ func is_occupied() -> bool:
 	return occupant != null
 
 
-func set_door_open(open: bool) -> Tween:
-	var tween := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	tween.tween_property(_door, "rotation:z", DOOR_OPEN_ANGLE if open else 0.0, 0.6)
-	return tween
+## Where someone getting in walks to first, in world space.
+func door_wait_point() -> Vector3:
+	return to_global(WAIT)
 
 
-## Walks `human` to the driver's door, opens it, sits them at the wheel and closes it.
-func board(human: Human) -> void:
-	if occupant:
+## Swings the door and waits until it is there; false if it was blocked for `patience` seconds.
+func swing_door(open: bool, patience := 6.0) -> bool:
+	_door_goal = DOOR_OPEN_ANGLE if open else 0.0
+	if _door.freeze:
+		_door.freeze = false
+		_door_hinge = HingeJoint3D.new()
+		_door_hinge.name = "DoorHinge"
+		add_child(_door_hinge)
+		_door_hinge.global_transform = _door.global_transform
+		_door_hinge.set_flag(HingeJoint3D.FLAG_USE_LIMIT, true)
+		# the joint measures the angle the other way round from door_angle()
+		_door_hinge.set_param(HingeJoint3D.PARAM_LIMIT_LOWER, -0.02)
+		_door_hinge.set_param(HingeJoint3D.PARAM_LIMIT_UPPER, -DOOR_OPEN_ANGLE + 0.05)
+		_door_hinge.node_a = _door_hinge.get_path_to(self)
+		_door_hinge.node_b = _door_hinge.get_path_to(_door)
+	var waited := 0.0
+	while absf(door_angle() - _door_goal) > DOOR_SETTLE:
+		await get_tree().physics_frame
+		waited += get_physics_process_delta_time()
+		if waited > patience:
+			return false
+	if not open:
+		_latch_door()
+	return true
+
+
+## The door's angle about its hinge, 0 closed, DOOR_OPEN_ANGLE fully open.
+func door_angle() -> float:
+	var now := transform.affine_inverse() * _door.global_transform
+	var turn := _door_closed.basis.inverse() * now.basis
+	return turn.get_euler().z
+
+
+func _door_speed() -> float:
+	return (_door.angular_velocity - angular_velocity).dot(_door.global_basis.z)
+
+
+## Closed: lock the door to the body (frozen, no joint), so it rides along without flapping.
+func _latch_door() -> void:
+	_door.freeze = true
+	_door.transform = _door_closed
+	if _door_hinge:
+		_door_hinge.queue_free()
+		_door_hinge = null
+
+
+## Torque motor: springs the door towards its goal angle, limited so anything in the way wins.
+func _drive_door() -> void:
+	if _door.freeze:
 		return
-	for point in _path_to_door(human.global_position):
+	var error := _door_goal - door_angle()
+	var torque := clampf(
+		DOOR_STIFFNESS * error - DOOR_DAMPING * _door_speed(), -DOOR_MAX_TORQUE, DOOR_MAX_TORQUE
+	)
+	_door.apply_torque(_door.global_basis.z.normalized() * torque)
+
+
+## Walks `human` round to the driver's door, opens it, and gets them in and sitting at the wheel.
+func board(human: Human) -> void:
+	if occupant or _busy:
+		return
+	_busy = true
+	for point in _path_to(human.global_position, WAIT):
 		human.go_to(point)
 		var ok: bool = await human.arrived
-		if not ok or occupant:
+		if not ok:
+			_busy = false
 			return
-	await set_door_open(true).finished
+	if not await swing_door(true):
+		_busy = false
+		return
+	human.go_to(to_global(ENTRY))
+	if not await human.arrived:
+		_busy = false
+		await swing_door(false)
+		return
 	occupant = human
-	human.sit_in(seat)
-	await get_tree().create_timer(Human.SIT_BLEND_TIME).timeout
-	set_door_open(false)
+	_set_feet(FEET_OUTSIDE)
+	human.sit_in(seat, _reach)
+	await human.move_in_seat(_in_seat(SILL, SILL_YAW, 0.0), 0.9).finished
+	_tween_feet(FEET_OVER_SILL, 0.5)
+	await human.move_in_seat(_in_seat(SWING, 0.0, SWING_ROLL), 0.7).finished
+	_tween_feet(PEDALS, 0.6)
+	await human.move_in_seat(Transform3D.IDENTITY, 0.7).finished
+	await swing_door(false)
+	_busy = false
 	occupant_changed.emit(human)
 
 
-## Waypoints around the car to the driver's door, so nobody walks into the bodywork.
-func _path_to_door(from: Vector3) -> Array[Vector3]:
+## Stops the car, lets the driver out, walks them clear of the door and closes it.
+func leave() -> Human:
+	var human := occupant
+	if human == null or _busy:
+		return null
+	_get_out(human)
+	return human
+
+
+func _get_out(human: Human) -> void:
+	_busy = true
+	park()
+	while linear_velocity.length() > 0.3:
+		await get_tree().physics_frame
+	await swing_door(true)
+	_tween_feet(FEET_OVER_SILL, 0.6)
+	await human.move_in_seat(_in_seat(SWING, 0.0, SWING_ROLL), 0.7).finished
+	_tween_feet(FEET_OUTSIDE, 0.5)
+	await human.move_in_seat(_in_seat(SILL, SILL_YAW, 0.0), 0.7).finished
+	await human.move_in_seat(_in_seat(ENTRY, 0.0, 0.0), 0.8).finished
+	occupant = null
+	human.stand_up(get_parent(), to_global(ENTRY), global_rotation.y)
+	occupant_changed.emit(null)
+	human.go_to(to_global(WAIT))
+	await human.arrived
+	await swing_door(false)
+	_busy = false
+
+
+## A place for the person in the seat's space, from car space position, yaw and lean.
+func _in_seat(at: Vector3, yaw: float, roll: float) -> Transform3D:
+	var car_space := Transform3D(
+		Basis(Vector3.UP, yaw) * Basis(Vector3.BACK, roll) * seat.transform.basis, at
+	)
+	return seat.transform.affine_inverse() * car_space
+
+
+func _set_feet(places: Array) -> void:
+	for i in 2:
+		_reach[i].position = places[i]
+
+
+func _tween_feet(places: Array, time: float) -> void:
+	var tween := create_tween().set_parallel().set_trans(Tween.TRANS_SINE)
+	for i in 2:
+		tween.tween_property(_reach[i], "position", places[i], time)
+
+
+## Waypoints around the car to `goal` (car space), so nobody walks into the bodywork.
+func _path_to(from: Vector3, goal: Vector3) -> Array[Vector3]:
 	var local := global_transform.affine_inverse() * from
-	var door_local := door_spot.position
 	var points: Array[Vector3] = []
-	if local.x < door_local.x - 0.4:  # not already on the door side
+	if local.x < goal.x - 0.4:  # not already on the door side
 		var end_z := 3.3 if local.z > 0.0 else -3.2  # go round the nearer end
 		if absf(local.z) < absf(end_z) + 0.3:
 			points.append(
 				to_global(Vector3(signf(local.x) * 1.9 if local.x < -0.5 else local.x, 0, end_z))
 			)
-		points.append(to_global(Vector3(door_local.x, 0, end_z)))
-	points.append(door_spot.global_position)
+		points.append(to_global(Vector3(goal.x, 0, end_z)))
+	points.append(to_global(goal))
 	return points
 
 
-## Stops the car, lets the driver out by the door, and returns them.
-func leave() -> Human:
-	var human := occupant
-	if human == null:
-		return null
-	park()
-	occupant = null
-	set_door_open(true)
-	human.stand_up(get_parent(), door_spot.global_position, global_rotation.y)
-	get_tree().create_timer(1.2).timeout.connect(set_door_open.bind(false))
-	occupant_changed.emit(null)
-	return human
-
-
 func _physics_process(delta: float) -> void:
-	if not occupant:
+	_drive_door()
+	if not occupant or _busy:
 		engine_force = 0.0
 		brake = MAX_BRAKE * 0.5
 		steering = move_toward(steering, 0.0, STEER_SPEED * delta)

@@ -90,7 +90,7 @@ func _pick(screen: Vector2) -> Dictionary:
 func _board(human: Human) -> void:
 	_clear_controllers(human)
 	_who.text = "%s is getting into the car" % human.display_name
-	_marker.show_at(_car.door_spot.global_position)
+	_marker.show_at(_car.door_wait_point())
 	_car.board(human)
 
 
