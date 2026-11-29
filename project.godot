@@ -27,6 +27,10 @@ window/size/viewport_width=1600
 window/size/viewport_height=900
 window/stretch/aspect="expand"
 
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/lightmap_baker/plugin.cfg")
+
 [input]
 
 move_forward={

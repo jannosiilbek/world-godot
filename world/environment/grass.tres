@@ -10,5 +10,5 @@ roughness_texture = ExtResource("3_rough")
 roughness_texture_channel = 1
 normal_enabled = true
 normal_texture = ExtResource("2_normal")
-uv1_scale = Vector3(200, 200, 200)
+uv1_scale = Vector3(96, 96, 96)
 texture_filter = 5

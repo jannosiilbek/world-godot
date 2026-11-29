@@ -17,8 +17,11 @@ click one to take control.
 | Drag / scroll | Look around / zoom |
 | Esc | Release |
 
-The browser build uses Godot's Compatibility renderer (WebGL 2), so it has no SSAO, SSIL or
-volumetric effects. The desktop builds use Forward+ with the full lighting.
+The browser build uses Godot's Compatibility renderer (WebGL 2), which has no real-time SSAO, SSIL or
+volumetric effects. To make up for it, lighting is **baked** (LightmapGI: soft shadows, bounced light
+and ambient occlusion on the static world, probes for the people), the ground has **3D grass blades**
+swaying in the wind, faces use 2048 px textures and skin uses a wrapped, rim-lit material.
+The desktop builds use Forward+ and add real-time SSAO/SSIL on top.
 
 ## Run from source
 
@@ -45,7 +48,8 @@ guide: each feature's scene, script and assets live together, in `snake_case`.
 | `world/` | Main scene, environment (sky, sun, fog), people list |
 | `ui/` | HUD |
 | `tests/` | Headless test runner (`godot --headless --script res://tests/test_runner.gd`) |
-| `tools/` | Project settings script and the Rocketbox → glTF export (Blender) |
+| `tools/` | Project settings, grass generation, and the Rocketbox → glTF export (Blender) |
+| `addons/lightmap_baker/` | Editor plugin that bakes the lightmap from the command line |
 | `.claude/skills/` | Godot agent skills ([gamedev-skills](https://github.com/gamedev-skills/awesome-gamedev-agent-skills)); see `AGENTS.md` |
 
 ### Driving a person from code
@@ -76,6 +80,16 @@ CI (`.github/workflows/ci.yml`) runs on every push and pull request:
   and a `v*` tag publishes a release with all four builds.
 
 Run the same locally with the commands in [`AGENTS.md`](AGENTS.md).
+
+## Baked data
+
+Godot can only bake lightmaps inside the editor (it needs a GPU), so the baked files are committed
+and CI uses them as they are. After changing static geometry or the sun, re-bake and commit:
+
+```sh
+BAKE_LIGHTMAPS=1 godot --editor --path .                       # writes world/main.lmbake + main.exr
+godot --path . --script res://tools/build_grass.gd              # writes world/grass/grass_multimesh.res
+```
 
 ## Assets
 

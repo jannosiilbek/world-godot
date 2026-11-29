@@ -18,6 +18,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))  # tools/rocketbox
 SRC = os.path.join(ROOT, "src")  # downloaded sources, not committed
 OUT = os.path.join(ROOT, "..", "..", "characters", "human")
 TEX = int(os.environ.get("ROCKETBOX_TEXTURE_SIZE", "1024"))
+FACE_TEX = int(os.environ.get("ROCKETBOX_FACE_TEXTURE_SIZE", "2048"))  # faces are seen up close
 
 CLIPS = {  # name in the game -> Rocketbox clip suffix (prefixed m_ / f_)
     "idle": "idle_neutral_01",
@@ -58,9 +59,12 @@ def export_avatar(avatar):
                 k.name = FACE_KEYS[k.name]
             else:
                 o.shape_key_remove(k)
-    for img in bpy.data.images:  # 4K TGA -> 2K (or ROCKETBOX_TEXTURE_SIZE) WebP
-        if img.size[0] > TEX:
-            img.scale(TEX, TEX)
+    for img in bpy.data.images:  # TGA -> smaller WebP; faces keep more detail
+        source = os.path.splitext(os.path.basename(img.filepath))[0] or img.name
+        img.name = source  # e.g. m014_head_color instead of "Map #4"
+        size = FACE_TEX if "_head_" in source.lower() else TEX
+        if img.size[0] > size:
+            img.scale(size, size)
     os.makedirs(os.path.join(OUT, "models"), exist_ok=True)
     path = os.path.join(OUT, "models", f"{avatar.lower()}.glb")
     bpy.ops.export_scene.gltf(

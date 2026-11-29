@@ -53,9 +53,18 @@ func _ready() -> void:
 func _fix_materials(mesh: MeshInstance3D) -> void:
 	for i in mesh.mesh.get_surface_count():
 		var material := mesh.mesh.surface_get_material(i) as BaseMaterial3D
-		if material:
-			material.metallic = 0.0
-			material.roughness = 0.6
+		if material == null:
+			continue
+		material.metallic = 0.0
+		material.roughness = 0.6
+		if not material.resource_name.contains("opacity"):
+			# skin: light wraps softly around the form, with a faint rim like light through skin
+			material.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
+			material.roughness = 0.55
+			material.metallic_specular = 0.35
+			material.rim_enabled = true
+			material.rim = 0.2
+			material.rim_tint = 0.6
 
 
 ## Walk (or run) along a world direction until told otherwise. Zero stops.

@@ -3,26 +3,32 @@
 [ext_resource type="Material" path="res://items/materials/concrete.tres" id="1_concrete"]
 
 [sub_resource type="BoxMesh" id="BoxMesh_step0"]
+add_uv2 = true
 material = ExtResource("1_concrete")
 size = Vector3(2.4, 0.18, 0.32)
 
 [sub_resource type="BoxMesh" id="BoxMesh_step1"]
+add_uv2 = true
 material = ExtResource("1_concrete")
 size = Vector3(2.4, 0.36, 0.32)
 
 [sub_resource type="BoxMesh" id="BoxMesh_step2"]
+add_uv2 = true
 material = ExtResource("1_concrete")
 size = Vector3(2.4, 0.54, 0.32)
 
 [sub_resource type="BoxMesh" id="BoxMesh_step3"]
+add_uv2 = true
 material = ExtResource("1_concrete")
 size = Vector3(2.4, 0.72, 0.32)
 
 [sub_resource type="BoxMesh" id="BoxMesh_step4"]
+add_uv2 = true
 material = ExtResource("1_concrete")
 size = Vector3(2.4, 0.90, 0.32)
 
 [sub_resource type="BoxMesh" id="BoxMesh_step5"]
+add_uv2 = true
 material = ExtResource("1_concrete")
 size = Vector3(2.4, 1.08, 0.32)
 

@@ -1,6 +1,6 @@
-[gd_resource type="Environment" load_steps=4 format=3]
+[gd_resource type="Environment" format=3 uid="uid://biw5beve6hlbd"]
 
-[ext_resource type="Texture2D" path="res://world/environment/sky.hdr" id="1_sky"]
+[ext_resource type="Texture2D" uid="uid://cuxtttjqteek4" path="res://world/environment/sky.hdr" id="1_sky"]
 
 [sub_resource type="PanoramaSkyMaterial" id="PanoramaSkyMaterial_sky"]
 panorama = ExtResource("1_sky")
@@ -23,5 +23,5 @@ glow_intensity = 0.4
 glow_bloom = 0.05
 fog_enabled = true
 fog_light_color = Color(0.74, 0.8, 0.88, 1)
-fog_density = 0.0025
+fog_density = 0.004
 fog_sky_affect = 0.0
